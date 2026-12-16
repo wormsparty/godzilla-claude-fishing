@@ -3,7 +3,10 @@
 use std::time::Duration;
 
 use bevy::prelude::*;
-use sim::{PlayerState, Replay, ReplayRecorder, Sim, SimEvent, SimSetup, Snapshot, TICK_RATE};
+use sim::{
+    BoatId, BoatState, PlayerState, Replay, ReplayRecorder, SeaConfig, SeaFrame, Sim, SimEvent,
+    SimSetup, Snapshot, TICK_RATE,
+};
 
 use crate::{GameState, config::Config, input::LocalPlayer, options::Options};
 
@@ -19,6 +22,8 @@ pub struct Happened(pub SimEvent);
 pub struct View {
     previous: Snapshot,
     pub current: Snapshot,
+    /// Waves of the running game, which a replay may have brought.
+    waves: SeaConfig,
 }
 
 impl View {
@@ -35,7 +40,28 @@ impl View {
             yaw: Rot2::radians(a.yaw)
                 .slerp(Rot2::radians(b.yaw), fraction)
                 .as_radians(),
+            aboard: b.aboard,
         })
+    }
+
+    pub fn boat(&self, id: BoatId, fraction: f32) -> Option<BoatState> {
+        let find = |snapshot: &Snapshot| snapshot.boats.iter().find(|boat| boat.id == id).copied();
+        let (a, b) = (find(&self.previous)?, find(&self.current)?);
+        Some(BoatState {
+            position: a.position.lerp(b.position, fraction),
+            rotation: a.rotation.slerp(b.rotation, fraction),
+            velocity: a.velocity.lerp(b.velocity, fraction),
+            spin: a.spin.lerp(b.spin, fraction),
+            throttle: a.throttle.lerp(b.throttle, fraction),
+            ..b
+        })
+    }
+
+    /// The sea at the same instant as [`View::player`] and [`View::boat`].
+    pub fn sea(&self, fraction: f32) -> SeaFrame {
+        let tick = self.previous.tick as f64
+            + (self.current.tick - self.previous.tick) as f64 * f64::from(fraction);
+        self.current.sea.frame(&self.waves, tick)
     }
 }
 
@@ -80,6 +106,7 @@ fn start(
     config: Res<Config>,
     options: Res<Options>,
     playback: Option<Res<Playback>>,
+    mut local: ResMut<LocalPlayer>,
     mut time: ResMut<Time<Virtual>>,
 ) {
     let setup = playback.map_or_else(
@@ -93,9 +120,14 @@ fn start(
     );
     let mut sim = Sim::new(&setup);
     let snapshot = sim.snapshot();
+    // First look: where the body faces.
+    if let Some(player) = snapshot.players.get(usize::from(local.id.0)) {
+        local.command.yaw = player.yaw;
+    }
     commands.insert_resource(View {
         previous: snapshot.clone(),
         current: snapshot,
+        waves: setup.config.sea.clone(),
     });
     commands.insert_resource(Runner {
         sim,
@@ -107,13 +139,20 @@ fn start(
 fn step(
     mut runner: ResMut<Runner>,
     mut view: ResMut<View>,
-    player: Res<LocalPlayer>,
+    mut player: ResMut<LocalPlayer>,
     playback: Option<Res<Playback>>,
     mut events: MessageWriter<Happened>,
 ) {
-    let commands = match playback {
+    let commands = match &playback {
         Some(playback) if runner.sim.tick() >= playback.0.ticks => return,
-        Some(playback) => playback.0.commands_at(runner.sim.tick() + 1),
+        Some(playback) => {
+            let commands = playback.0.commands_at(runner.sim.tick() + 1);
+            // The camera follows the recorded look.
+            if let Some(command) = commands.iter().find(|c| c.player == player.id) {
+                player.command = *command;
+            }
+            commands
+        }
         None => vec![player.command],
     };
     if let Some(recorder) = &mut runner.recorder {
@@ -122,12 +161,31 @@ fn step(
     events.write_batch(runner.sim.step(&commands).into_iter().map(Happened));
     let next = runner.sim.snapshot();
     view.previous = std::mem::replace(&mut view.current, next);
+
+    // Aboard, the look turns with the boat.
+    let index = usize::from(player.id.0);
+    if playback.is_none()
+        && let (Some(a), Some(b)) = (
+            view.previous.players.get(index),
+            view.current.players.get(index),
+        )
+        && a.aboard.is_some()
+        && a.aboard == b.aboard
+    {
+        player.command.yaw += Rot2::radians(b.yaw - a.yaw).as_radians();
+    }
 }
 
 /// Applies edits of `sim.ron` to the running game, unless they would falsify a replay.
-fn retune(config: Res<Config>, mut runner: ResMut<Runner>, playback: Option<Res<Playback>>) {
+fn retune(
+    config: Res<Config>,
+    mut runner: ResMut<Runner>,
+    mut view: ResMut<View>,
+    playback: Option<Res<Playback>>,
+) {
     if playback.is_none() && runner.recorder.is_none() {
         runner.sim.set_config(config.sim.clone());
+        view.waves = config.sim.sea.clone();
     }
 }
 

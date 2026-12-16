@@ -1,12 +1,15 @@
+N'essaye pas de builder la variante WASM, ce sera fait par la CI.
+
 # LIGNE DE FOND (titre de travail)
 
 Jeu 3D en Rust. On pêche tranquillement dans une baie. Puis quelque chose de colossal remonte du fond.
 
 Ce fichier est à la fois la vision, le plan d'implémentation et les consignes pour l'agent qui code.
-**État (2026-12-16) : M0 terminé, M1 codé.**
-- Palette Danger refaite en noir et rose à la demande de l'utilisateur ; variante A appliquée, pas encore confirmée. Calme et Présages : pas encore d'avis.
-- **Prochaine étape :** obtenir cet accord, puis commencer M2 (baie, ponton, personnage, caméra, barque, vagues). Ne pas commencer M2 sans lui.
-- Pas de dépôt git : rien n'est versionné.
+**État (2026-12-16) : M0 et M1 terminés, M2 codé.**
+- Palettes validées par l'utilisateur : Calme, Présages, et Danger en variante C (rose clair).
+- M2 : baie, ponton, port, ville, digue, phare, personnage, caméra, barque et vagues en place ; tour de la baie à pied et en barque vérifié par les tests de `sim`.
+- **Prochaine étape :** faire essayer M2 à l'utilisateur (sensation de la marche, de la barque, de la caméra), puis M3 (pêche).
+- Dépôt git local, branche `main`. Ne committer que sur demande.
 
 ---
 
@@ -76,7 +79,7 @@ Principes retenus de la référence : encre dominante, hachures qui suivent le v
 |---|---|---|---|---|
 | Calme | `#14202B` | `#3F6C80` | `#8EC9D6` | `#F3EBD8` |
 | Présages | `#141726` | `#4A4A6A` | `#A79BB5` | `#EFD9C0` |
-| Danger | `#0B090C` | `#3A1A2C` | `#FF4F93` | `#FFE9F0` |
+| Danger | `#0B090C` | `#7A1F4B` | `#FF86B4` | `#FFF1F4` |
 
 Au réveil, le ciel ne fait pas un fondu : une **onde de couleur** part du monstre et balaie le ciel en 2 s, sur le premier temps de la musique.
 
@@ -116,7 +119,7 @@ Versions vérifiées sur crates.io le 2026-12-16 ; `rustc` 1.99.1 et la cible `w
 | Besoin | Choix | Remarque |
 |---|---|---|
 | Moteur | `bevy` 0.20.1 | Consulter la doc **de cette version** avant de coder : l'API change à chaque version |
-| Physique | `avian3d` 0.8.0 | Personnage et gros débris seulement |
+| Physique | `avian3d` 0.8.0 | Gros débris seulement, à partir de M6 (voir §11) |
 | Audio | `bevy_kira_audio` 0.27.1 | Pistes synchronisées |
 | Chargement | `bevy_asset_loader` 0.28.1 | |
 | Particules | Système maison, instancié, sur CPU | `bevy_hanabi` dépend du calcul GPU, à éviter pour garder WebGL2 possible |
@@ -226,9 +229,14 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p game -- --view 0 --palette danger --shot out.png   # point de vue fixe, sans fenêtre
 PATH=$PWD/.tools/bin:$PATH trunk serve web/index.html           # version web de développement (WebGL2)
+cargo run -p sim --example outing -- captures/outing.ron          # replay : ponton, embarquement, sortie en barque
 tools/web_check/run.sh dist/web "?view=3" captures/web.png 8     # essai dans Firefox sans fenêtre
 web/build.sh                                        # version web finale, WebGPU + WebGL2, dans dist/web
 ```
+
+Passer par `cargo run`, ou définir `BEVY_ASSET_ROOT` à la racine du dépôt : lancé seul, le binaire ne trouve pas `assets/` et attend sans fin. Points de vue de `--view` : `VIEWS` dans `scene.rs`.
+
+**Publication :** `.github/workflows/pages.yml` construit et publie la version web sur GitHub Pages à chaque push sur `main`. Les versions des outils y sont fixées : les changer en même temps que `Cargo.lock` et `Trunk.toml`.
 
 Toutes les options : `crates/game/src/options.rs`. Sur le web, les mêmes par l'adresse : `?act=3&seed=42`.
 Touches d'essai du style (M1) : 1, 2, 3 changent de palette en fondu ; Maj + 1, 2, 3 envoient l'onde.
@@ -265,3 +273,14 @@ Mesures de M1 : environ 2,5 ms par image en 1440p sur la RTX 4060 Ti (scène tes
 À vérifier plus tard : capture de la souris dans le navigateur, rechargement à chaud des `.ron`, GPU intégré, Chrome et Safari, replay identique entre natif et web, cadrage des nuages près du zénith.
 
 Demandé par l'utilisateur le 2026-12-16 : palette Danger en **noir et rose**, à la place de l'orange et violet.
+
+Prises pendant M2 (2026-12-16) :
+- **La baie est décrite une seule fois, dans `sim/src/bay.rs`** (terrain, et liste de solides : quais, ponton, immeubles, arbres). Le rendu et la caméra lisent cette description. Mer à y = 0, large vers -Z, ville vers +Z.
+- **Collisions du personnage et de la barque faites maison, sans `avian3d` :** des disques contre des emprises au sol avec une hauteur suffisent ici, restent dans `sim`, déterministes et légers pour le web. `avian3d` est reporté aux débris de M6.
+- **`SeaFrame` est l'état de la mer à un instant**, calculé par `sim` et transmis tel quel au shader : phases en double précision, donc pas de dérive. Formules dans `sim/src/sea.rs` et `render_ink/src/waves.wesl`, à modifier ensemble ; le test de `game/src/ground.rs` les compare sur la carte graphique (il est ignoré, avec un message, s'il n'y en a pas). Ondes de choc et niveau de la mer sont prêts pour les actes 2 et 4, mais rien ne les déclenche encore.
+- **On ne marche pas dans l'eau profonde** : bords et pentes raides arrêtent le pas, pas de nage. On descend de la barque seulement là où l'on peut se tenir debout.
+- **Barque à 4 places** (`SEATS`) ; la place 0 pilote. Sans pilote, la barque reste amarrée où on l'a laissée.
+- **Soleil à l'ouest-nord-ouest**, pour éclairer la façade de la ville vue de l'eau.
+- Pas encore d'indication à l'écran (« E pour embarquer ») : l'interface et le fichier de traduction arrivent avec M3.
+
+Mesures de M2 : 2 à 3,3 ms par image en 1440p sur la RTX 4060 Ti ; web 7,6 Mo (WebGL2) et 6,9 Mo (WebGPU) compressés ; 60 images/s dans Firefox en 720p. Écart entre la coque et l'eau : 2,2 cm au plus à l'amarrage.

@@ -4,21 +4,28 @@
 //! [`SimEvent`]s and read-only [`Snapshot`]s. Time is a tick number.
 
 mod act;
+pub mod bay;
+mod boat;
 mod command;
 mod config;
 mod event;
 mod player;
 mod replay;
 mod rng;
+mod sea;
 mod world;
 
 pub use act::{Act, ActState};
+pub use bay::Bay;
+pub use boat::{BoatId, SEATS};
 pub use command::{Buttons, PlayerCommand, PlayerId};
-pub use config::{PlayerConfig, SimConfig};
+pub use config::{BoatConfig, PlayerConfig, SeaConfig, SimConfig, WaveConfig};
 pub use event::SimEvent;
+pub use player::Aboard;
 pub use replay::{Replay, ReplayRecorder};
 pub use rng::SimRng;
-pub use world::{PlayerState, Sim, SimSetup, Snapshot};
+pub use sea::{MAX_SHOCKS, MAX_WAVES, SeaFrame, SeaState, Shock};
+pub use world::{BoatState, PlayerState, Sim, SimSetup, Snapshot};
 
 /// Simulation steps per second.
 pub const TICK_RATE: u32 = 60;

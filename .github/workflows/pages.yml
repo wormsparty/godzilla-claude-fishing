@@ -1,0 +1,80 @@
+# Builds the web version (WebGPU + WebGL2) and publishes it on GitHub Pages.
+# Needs, once: repository Settings > Pages > Source = "GitHub Actions".
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.99.1"
+  TRUNK_VERSION: "0.22.2"
+  # Keep in step with Cargo.lock and Trunk.toml.
+  WASM_BINDGEN_VERSION: "0.2.130"
+  # Release 134 has no files under its own tag, only under `version_134.a`:
+  # trunk cannot download it by itself.
+  BINARYEN_TAG: "version_134.a"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_VERSION"
+
+      # `.cargo/config.toml` links build scripts with clang and lld.
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+
+      - uses: Swatinem/rust-cache@v2
+
+      # In .tools/bin, where web/build.sh looks for them.
+      - name: Install web tools
+        run: |
+          set -euo pipefail
+          mkdir -p .tools/bin
+          fetch() { curl -fsSL --retry 3 "https://github.com/$1" | tar -xz -C .tools/bin "${@:2}"; }
+          fetch "trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz" trunk
+          bindgen="wasm-bindgen-$WASM_BINDGEN_VERSION-x86_64-unknown-linux-musl"
+          fetch "wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN_VERSION/$bindgen.tar.gz" \
+            --strip-components=1 "$bindgen/wasm-bindgen"
+          fetch "WebAssembly/binaryen/releases/download/$BINARYEN_TAG/binaryen-$BINARYEN_TAG-x86_64-linux.tar.gz" \
+            --strip-components=2 --wildcards '*/bin/wasm-opt'
+          .tools/bin/trunk --version
+          .tools/bin/wasm-bindgen --version
+          .tools/bin/wasm-opt --version
+
+      - name: Build
+        run: sh web/build.sh
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

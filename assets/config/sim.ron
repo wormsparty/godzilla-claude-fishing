@@ -4,6 +4,30 @@
         run_speed: 4.6,
         acceleration: 10.0,
         turn_speed: 9.0,
-        area_half_extent: 23.0,
+    ),
+    boat: (
+        thrust: 3.4,
+        reverse: 0.4,
+        throttle_rate: 1.4,
+        drag: 0.10,
+        drag_squared: 0.030,
+        keel: 2.6,
+        turn_rate: 0.85,
+        reach: 4.0,
+    ),
+    // Heading: where the wave goes, in degrees from north (the open sea) towards east.
+    // Amplitudes are those of the open sea; `shelter` scales them inside the bay.
+    sea: (
+        waves: [
+            (heading: 165.0, length: 41.0, amplitude: 0.42),
+            (heading: 192.0, length: 24.0, amplitude: 0.22),
+            (heading: 141.0, length: 14.5, amplitude: 0.11),
+            (heading: 214.0, length: 8.3, amplitude: 0.055),
+            (heading: 178.0, length: 5.1, amplitude: 0.03),
+        ],
+        choppiness: 0.8,
+        shelter: 0.3,
+        shelter_outer: -270.0,
+        shelter_inner: -90.0,
     ),
 )

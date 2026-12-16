@@ -1,18 +1,17 @@
-// Lit surfaces and water: light, hatching and identity, packed for the composite pass.
+// Lit surfaces: light, hatching and identity, packed for the composite pass.
 import bevy_pbr::render::{
     mesh_functions::{get_tag, get_world_from_local, mesh_normal_local_to_world, mesh_position_local_to_world},
     mesh_view_bindings::{lights, view},
     shadows::fetch_directional_shadow,
     view_transformations::{position_world_to_clip, position_world_to_view},
 };
-import render_ink::packing::{ID_COUNT, Surface, noise, pack};
+import render_ink::packing::{ID_COUNT, Surface, pack};
 
-const KIND_WATER: f32 = 1.0;
 // Side of the stroke texture on screen, in texels (one texel is about one pixel).
 const STROKE_TILE: f32 = 256.0;
 
 struct InkMaterial {
-    // x: brightness, y: hatch amount, z: kind, w: water clock
+    // x: brightness, y: hatch amount
     params: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: InkMaterial;
@@ -100,30 +99,6 @@ fn hatch(in: Varyings, light: f32, metres_per_pixel: f32) -> f32 {
     return max(first, second) * step(0.001, darkness);
 }
 
-fn water(p: vec2<f32>, distance: f32, clock: f32, metres_per_pixel: f32) -> vec2<f32> {
-    // Strokes double in size each time they would become too small on screen.
-    let level = max(log2(metres_per_pixel * 46.0), -0.5);
-    let size = exp2(floor(level));
-    let f = smoothstep(0.35, 0.65, fract(level));
-    let drift = vec2(clock * 0.35, clock * 0.22);
-    let warp = vec2(noise(p * 0.21 + drift * 0.3), noise(p * 0.21 + 19.0 - drift * 0.2)) * 2.4;
-    let fine = noise((p + warp + drift) / size) * 0.65
-        + noise((p - warp * 0.7 - drift * 1.3) / size * 2.1 + 7.0) * 0.35;
-    let coarse = noise((p + warp + drift) / (size * 2.0)) * 0.65
-        + noise((p - warp * 0.7 - drift * 1.3) / size * 1.05 + 7.0) * 0.35;
-    let waves = mix(fine, coarse, f);
-    // Large calm and rippled patches.
-    let patches = noise(p * 0.035 + drift * 0.05) * 0.6 + noise(p * 0.011) * 0.4;
-    let spread = mix(0.10, 0.24, patches) ;
-    var light = 0.55;
-    light += 0.45 * step(0.83 - spread * 0.55, waves);
-    light -= 0.28 * step(waves, 0.12 + spread * 0.75);
-    let ink = step(waves, 0.10 + spread * 0.42);
-    // Too far to tell strokes apart.
-    let far = smoothstep(350.0, 900.0, distance);
-    return vec2(mix(light, 0.55, step(0.5, far)), ink * (1.0 - far));
-}
-
 @fragment
 fn fragment(in: Varyings) -> @location(0) vec4<f32> {
     let normal = normalize(in.world_normal);
@@ -141,16 +116,9 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
     }
 
     var surface: Surface;
-    if material.params.z == KIND_WATER {
-        let drawn = water(in.world_position.xz, depth, material.params.w, metres_per_pixel);
-        let shaded = 1.0 - step(0.02, sun);
-        surface.light = drawn.x - 0.24 * shaded;
-        surface.ink = drawn.y;
-    } else {
-        let sky = normal.y * 0.5 + 0.5;
-        surface.light = saturate(material.params.x * (0.10 + 0.24 * sky + 0.80 * sqrt(sun) * step(0.02, sun)));
-        surface.ink = hatch(in, surface.light, metres_per_pixel) * material.params.y;
-    }
+    let sky = normal.y * 0.5 + 0.5;
+    surface.light = saturate(material.params.x * (0.10 + 0.24 * sky + 0.80 * sqrt(sun) * step(0.02, sun)));
+    surface.ink = hatch(in, surface.light, metres_per_pixel) * material.params.y;
     surface.id = f32(1u + (in.tag * 37u) % ID_COUNT);
     surface.depth = depth;
     surface.normal = normal;

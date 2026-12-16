@@ -3,7 +3,7 @@ use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey, MeshPipelineKey},
     prelude::*,
     render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
     },
     shader::ShaderRef,
 };
@@ -32,21 +32,6 @@ impl InkMaterial {
             params: Vec4::new(brightness, hatch, 0.0, 0.0),
             strokes,
         }
-    }
-
-    pub(crate) fn water(strokes: Handle<Image>) -> Self {
-        Self {
-            params: Vec4::new(1.0, 1.0, 1.0, 0.0),
-            strokes,
-        }
-    }
-
-    pub(crate) fn is_water(&self) -> bool {
-        self.params.z == 1.0
-    }
-
-    pub(crate) fn set_clock(&mut self, clock: f32) {
-        self.params.w = clock;
     }
 }
 
@@ -80,6 +65,47 @@ impl Material for InkMaterial {
                 fragment.shader_defs.push("INK_FLOW".into());
             }
         }
+        descriptor.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
+        Ok(())
+    }
+}
+
+/// The sea at one instant, as `waves.wesl` reads it.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub struct SeaUniform {
+    /// Direction times wave number, amplitude, phase.
+    pub waves: [Vec4; 6],
+    /// Origin, radius, height.
+    pub shocks: [Vec4; 4],
+    /// Mean level, choppiness, half width of shock waves. `w` is [`InkStyle::drawing_clock`](crate::InkStyle::drawing_clock).
+    pub shape: Vec4,
+    /// Outer z, inner z, share of the waves kept inside.
+    pub shelter: Vec4,
+}
+
+/// Material of the sea, for a flat grid that only needs positions.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
+pub struct SeaMaterial {
+    #[uniform(0)]
+    pub sea: SeaUniform,
+}
+
+impl Material for SeaMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://render_ink/sea.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://render_ink/sea.wesl".into()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let attributes = [Mesh::ATTRIBUTE_POSITION.at_shader_location(0)];
         descriptor.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
         Ok(())
     }

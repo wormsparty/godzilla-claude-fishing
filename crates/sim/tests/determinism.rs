@@ -1,25 +1,10 @@
 use bevy_math::Vec2;
 use sim::{
-    Act, Buttons, PlayerCommand, PlayerConfig, PlayerId, Replay, ReplayRecorder, Sim, SimConfig,
-    SimEvent, SimRng, SimSetup, Snapshot,
+    Act, Buttons, PlayerCommand, PlayerId, Replay, ReplayRecorder, Sim, SimEvent, SimRng, Snapshot,
 };
 
-fn setup(players: u8) -> SimSetup {
-    SimSetup {
-        seed: 42,
-        act: Act::Calm,
-        players,
-        config: SimConfig {
-            player: PlayerConfig {
-                walk_speed: 1.6,
-                run_speed: 4.5,
-                acceleration: 10.0,
-                turn_speed: 9.0,
-                area_half_extent: 40.0,
-            },
-        },
-    }
-}
+mod common;
+use common::setup;
 
 /// Plays erratic input for every player; returns the recording and the live final state.
 fn play(players: u8, ticks: u32) -> (Replay, Snapshot) {
@@ -79,7 +64,7 @@ fn players_only_obey_their_own_commands() {
     let after = sim.snapshot();
     assert_eq!(after.players[0], before.players[0]);
     // Yaw zero walks along -Z.
-    assert!(after.players[1].position.z < -1.0);
+    assert!(after.players[1].position.z < before.players[1].position.z - 1.0);
 }
 
 #[test]
@@ -94,6 +79,7 @@ fn invalid_commands_cannot_corrupt_the_state() {
     }
     assert!(sim.snapshot().players[0].position.is_finite());
 
+    let walk_speed = setup(1).config.player.walk_speed;
     let mut fast = Sim::new(&setup(1));
     for _ in 0..60 {
         fast.step(&[PlayerCommand {
@@ -101,7 +87,7 @@ fn invalid_commands_cannot_corrupt_the_state() {
             ..Default::default()
         }]);
     }
-    assert!(fast.snapshot().players[0].velocity.length() <= 1.61);
+    assert!(fast.snapshot().players[0].velocity.length() <= walk_speed + 0.01);
 }
 
 #[test]

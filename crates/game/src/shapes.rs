@@ -37,6 +37,33 @@ impl Shape {
         self
     }
 
+    /// Face seen from the side `outwards` points to, whatever the order of its corners.
+    pub fn face_towards(&mut self, corners: &[Vec3], outwards: Vec3, grain: Vec3) -> &mut Self {
+        let normal = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+        if normal.dot(outwards) >= 0.0 {
+            self.face(corners, grain)
+        } else {
+            let reversed: Vec<_> = corners.iter().rev().copied().collect();
+            self.face(&reversed, grain)
+        }
+    }
+
+    /// Single vertex of a smooth surface, joined to others by [`Shape::triangle`].
+    pub fn vertex(&mut self, position: Vec3, normal: Vec3, flow: Vec2) -> u32 {
+        self.positions.push(position);
+        self.normals.push(normal);
+        self.flow.push(flow);
+        self.positions.len() as u32 - 1
+    }
+
+    pub fn triangle(&mut self, corners: [u32; 3]) {
+        self.indices.extend(corners);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
     /// Axis-aligned box from its lowest corner.
     pub fn block(&mut self, min: Vec3, size: Vec3) -> &mut Self {
         let corner = |x: f32, y: f32, z: f32| min + size * Vec3::new(x, y, z);
@@ -127,6 +154,49 @@ impl Shape {
         self.face(&top, Vec3::new(1.0, 0.0, 0.3))
     }
 
+    /// Smooth surface around a vertical axis, from sections (centre, radii along x and z), bottom
+    /// to top, closed at both ends.
+    pub fn lathe(&mut self, sides: u32, sections: &[(Vec3, Vec2)]) -> &mut Self {
+        let first = self.positions.len() as u32;
+        let count = sections.len();
+        for (i, (center, radii)) in sections.iter().enumerate() {
+            let (low, high) = (
+                &sections[i.saturating_sub(1)],
+                &sections[(i + 1).min(count - 1)],
+            );
+            let rise = (high.0.y - low.0.y).max(1e-3);
+            let flare = (high.1 - low.1) / rise;
+            for side in 0..=sides {
+                let turn = TAU * side as f32 / sides as f32;
+                let (sin, cos) = turn.sin_cos();
+                let out = Vec2::new(cos, -sin);
+                let normal = Vec3::new(out.x, -flare.dot(out.abs()), out.y).normalize();
+                let offset = out * *radii;
+                // Strokes go down the cloth.
+                self.vertex(
+                    *center + Vec3::new(offset.x, 0.0, offset.y),
+                    normal,
+                    Vec2::new(center.y, turn * radii.max_element()),
+                );
+            }
+        }
+        let stride = sides + 1;
+        for i in 0..count as u32 - 1 {
+            for side in 0..sides {
+                let a = first + i * stride + side;
+                self.triangle([a, a + 1, a + stride]);
+                self.triangle([a + 1, a + stride + 1, a + stride]);
+            }
+        }
+        for (ring, up) in [(0, false), (count as u32 - 1, true)] {
+            let start = (first + ring * stride) as usize;
+            let rim: Vec<Vec3> = self.positions[start..start + sides as usize].to_vec();
+            let outwards = if up { Vec3::Y } else { Vec3::NEG_Y };
+            self.face_towards(&rim, outwards, Vec3::X);
+        }
+        self
+    }
+
     pub fn mesh(self) -> Mesh {
         Mesh::new(
             PrimitiveTopology::TriangleList,
@@ -141,8 +211,8 @@ impl Shape {
 
 /// Sphere whose strokes follow the parallels.
 pub fn sphere(radius: f32) -> Mesh {
-    const RINGS: u32 = 48;
-    const SEGMENTS: u32 = 96;
+    const RINGS: u32 = 12;
+    const SEGMENTS: u32 = 20;
     let mut shape = Shape::default();
     for ring in 0..=RINGS {
         let latitude = PI * (ring as f32 / RINGS as f32 - 0.5);
@@ -340,6 +410,34 @@ pub fn office(size: Vec3, columns: UVec2, floors: u32) -> (Mesh, Mesh) {
         );
     }
     (walls.mesh(), panes.mesh())
+}
+
+/// Cluster of broken basalt columns.
+pub fn basalt(seed: u64, radius: f32, height: f32) -> Mesh {
+    let mut random = sim::SimRng::new(seed);
+    let mut shape = Shape::default();
+    let cell = radius * 0.26;
+    for row in -4i32..=4 {
+        for column in -4i32..=4 {
+            let x = (column as f32 + 0.5 * (row & 1) as f32) * cell * 3f32.sqrt();
+            let z = row as f32 * cell * 1.5;
+            let edge = Vec2::new(x, z * 1.25).length() / radius;
+            if edge > 1.0 {
+                continue;
+            }
+            let top = height * (1.0 - edge * edge * 0.75) * random.range(0.72, 1.05);
+            let tilt = Vec2::new(random.range(-0.35, 0.35), random.range(-0.1, 0.5));
+            shape.column(
+                Vec3::new(x, -1.0, z),
+                6,
+                (cell * 1.0, cell * 0.97),
+                top + 1.0,
+                tilt,
+                std::f32::consts::FRAC_PI_6,
+            );
+        }
+    }
+    shape.mesh()
 }
 
 #[cfg(test)]

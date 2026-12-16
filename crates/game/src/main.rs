@@ -1,7 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod boat;
 mod camera;
 mod config;
+mod figure;
+mod ground;
 mod input;
 mod mood;
 mod options;

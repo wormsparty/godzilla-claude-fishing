@@ -23,8 +23,11 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 
-pub use material::{ATTRIBUTE_FLOW, InkMaterial};
+pub use material::{ATTRIBUTE_FLOW, InkMaterial, SeaMaterial, SeaUniform};
 pub use palette::{Colors, InkPalette, Palette};
+
+/// Source of the movement of the sea, for the test that compares it with the simulation.
+pub const WAVES_SHADER: &str = include_str!("waves.wesl");
 
 /// Settings of the drawing, common to every palette.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,10 +66,6 @@ pub struct InkStrokes(Handle<Image>);
 impl InkStrokes {
     pub fn solid(&self, brightness: f32, hatch: f32) -> InkMaterial {
         InkMaterial::solid(self.0.clone(), brightness, hatch)
-    }
-
-    pub fn water(&self) -> InkMaterial {
-        InkMaterial::water(self.0.clone())
     }
 }
 
@@ -113,7 +112,9 @@ pub struct InkPlugin;
 impl Plugin for InkPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library!(app, "packing.wesl");
+        load_shader_library!(app, "waves.wesl");
         embedded_asset!(app, "surface.wesl");
+        embedded_asset!(app, "sea.wesl");
         embedded_asset!(app, "composite.wesl");
 
         let strokes = app
@@ -127,9 +128,9 @@ impl Plugin for InkPlugin {
             .insert_resource(ClearColor(Color::NONE))
             .add_plugins((
                 MaterialPlugin::<InkMaterial>::default(),
+                MaterialPlugin::<SeaMaterial>::default(),
                 FullscreenMaterialPlugin::<InkComposite>::default(),
             ))
-            .add_systems(Update, animate_water)
             .add_systems(
                 PostUpdate,
                 update_composite.after(TransformSystems::Propagate),
@@ -146,26 +147,10 @@ fn stepped(seconds: f32, rate: f32) -> f32 {
     }
 }
 
-fn animate_water(
-    time: Res<Time>,
-    style: Res<InkStyle>,
-    mut last: Local<Option<f32>>,
-    mut materials: ResMut<Assets<InkMaterial>>,
-) {
-    let clock = stepped(time.elapsed_secs_wrapped(), style.drawing_rate);
-    if *last == Some(clock) {
-        return;
-    }
-    *last = Some(clock);
-    let water: Vec<_> = materials
-        .iter()
-        .filter(|(_, material)| material.is_water())
-        .map(|(id, _)| id)
-        .collect();
-    for id in water {
-        if let Some(mut material) = materials.get_mut(id) {
-            material.set_clock(clock);
-        }
+impl InkStyle {
+    /// Clock of the strokes on water, held for a whole drawing.
+    pub fn drawing_clock(&self, time: &Time) -> f32 {
+        stepped(time.elapsed_secs_wrapped(), self.drawing_rate)
     }
 }
 

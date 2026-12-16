@@ -17,7 +17,7 @@
         cloud_cover: 0.7, cloud_darkness: 0.0,
     ),
     danger: (
-        ink: "#0B090C", shadow: "#3A1A2C", main: "#FF4F93", light: "#FFE9F0",
+        ink: "#0B090C", shadow: "#7A1F4B", main: "#FF86B4", light: "#FFF1F4",
         cloud_cover: 0.85, cloud_darkness: 1.0,
     ),
 )

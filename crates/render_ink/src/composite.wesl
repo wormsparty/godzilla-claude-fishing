@@ -152,6 +152,14 @@ struct Lines {
     distance: f32,
 }
 
+// Joints of a flat surface (planks, slabs) so close to each other that they would fill it with ink.
+fn crowded(pixel: vec2<f32>, reach: vec2<f32>, a: Surface, b: Surface) -> bool {
+    let after = unpack(load(pixel + reach * 3.5));
+    let before = unpack(load(pixel - reach * 3.5));
+    return (after.id != a.id && dot(after.normal, a.normal) > 0.95)
+        || (before.id != b.id && dot(before.normal, b.normal) > 0.95);
+}
+
 // Outlines: thick where the depth jumps, thin on creases and contacts.
 fn outlines(pixel: vec2<f32>, here: Surface) -> Lines {
     let pressure = 0.55 + 0.9 * noise(pixel / (46.0 * ink.style.w) + ink.clock.x * 3.7);
@@ -180,7 +188,11 @@ fn outlines(pixel: vec2<f32>, here: Surface) -> Lines {
         for (var i = 0; i < 2; i++) {
             let a = unpack(load(pixel + axes[i] * inner));
             let b = unpack(load(pixel - axes[i] * inner));
-            if a.id > 0.0 && b.id > 0.0 && (a.id != b.id || dot(a.normal, b.normal) < 0.80) {
+            if a.id == 0.0 || b.id == 0.0 {
+                continue;
+            }
+            let crease = dot(a.normal, b.normal) < 0.80;
+            if crease || (a.id != b.id && !crowded(pixel, axes[i] * inner, a, b)) {
                 // The pen lifts now and then.
                 found = step(0.16, noise(pixel / (17.0 * ink.style.w) + 40.0));
             }

@@ -16,6 +16,8 @@ bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }
 bevy_math = { version = "=0.20.1", default-features = false, features = ["std", "libm", "serialize"] }
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
+# Tests only: the version Bevy uses.
+wgpu = "30"
 
 [profile.dev]
 opt-level = 1

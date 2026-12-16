@@ -1,57 +1,73 @@
-//! Style test scene (M1): quay, sphere, building, basalt block, water and a far shore.
-//! The player is a plain block until M2.
+//! The bay, drawn from the description of the simulation.
 
 use bevy::{
-    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap},
+    ecs::system::EntityCommands,
+    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster},
     mesh::MeshTag,
     prelude::*,
 };
 use render_ink::{InkMaterial, InkStrokes};
+use sim::{
+    Bay, SimRng,
+    bay::{DEEP, Footprint, STREET, Solid, SolidKind},
+};
 
 use crate::{
-    GameState,
+    GameState, boat, figure, ground,
     shapes::{self, Shape},
     simulation::{SimulationStart, View},
 };
 
 /// Fixed viewpoints for captures: eye and target.
-pub const VIEWS: [(Vec3, Vec3); 4] = [
-    // The four subjects and the far shore.
-    (Vec3::new(13.0, 1.9, 25.0), Vec3::new(-3.5, 7.2, -12.0)),
-    // Strokes on the sphere and the block.
-    (Vec3::new(9.5, 2.2, 11.5), Vec3::new(4.0, 2.2, 0.0)),
-    // Foot of the building, for scale.
-    (Vec3::new(-1.0, 0.5, 13.0), Vec3::new(-9.0, 9.0, -8.0)),
-    // The bay.
-    (Vec3::new(8.0, 4.0, 6.0), Vec3::new(40.0, 3.0, -60.0)),
+pub const VIEWS: [(Vec3, Vec3); 8] = [
+    // The pier, the boat, the lighthouse: what the game begins with.
+    (Vec3::new(-104.0, 4.2, 103.0), Vec3::new(-66.0, 2.6, 20.0)),
+    // The bay from the quay.
+    (Vec3::new(62.0, 4.2, 121.0), Vec3::new(-60.0, 4.0, 10.0)),
+    // A street.
+    (Vec3::new(35.5, 3.7, 149.0), Vec3::new(34.0, 12.0, 230.0)),
+    // The town from the water.
+    (Vec3::new(-6.0, 1.6, 40.0), Vec3::new(22.0, 17.0, 200.0)),
+    // The breakwater.
+    (Vec3::new(119.0, 4.9, -112.0), Vec3::new(38.0, 9.0, -216.0)),
+    // The whole bay, from above.
+    (Vec3::new(-190.0, 190.0, -330.0), Vec3::new(10.0, 0.0, 50.0)),
+    // The open sea.
+    (Vec3::new(-20.0, 2.0, -190.0), Vec3::new(45.0, 4.0, -420.0)),
+    // The boat, close.
+    (Vec3::new(-74.5, 2.6, 68.0), Vec3::new(-81.5, 0.5, 63.5)),
 ];
 
-/// Where the colour wave starts: far out in the bay, where the creature will rise.
-pub const WAVE_ORIGIN: Vec3 = Vec3::new(160.0, 20.0, -420.0);
-
-const WATER_LEVEL: f32 = -1.4;
-const QUAY: f32 = 24.0;
+/// Where the colour wave starts: far out at sea, where the creature will rise.
+pub const WAVE_ORIGIN: Vec3 = Vec3::new(DEEP.x, 20.0, DEEP.z);
 
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SceneSystems;
 
-/// Figure of the player at this index of the snapshots.
-#[derive(Component)]
-struct Figure(usize);
+/// What the camera must not go through.
+#[derive(Resource)]
+pub struct Obstacles(pub Bay);
 
 pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(DirectionalLightShadowMap { size: 2048 })
+            .insert_resource(Obstacles(Bay::new()))
             .add_systems(
                 OnEnter(GameState::Playing),
-                (light, spawn.after(SimulationStart)),
+                (light, ground::spawn_sea, spawn.after(SimulationStart)),
             )
             .add_systems(
                 Update,
-                move_figures
+                (boat::place, boat::draw_wakes, figure::animate)
                     .in_set(SceneSystems)
+                    .run_if(in_state(GameState::Playing)),
+            )
+            .add_systems(
+                Update,
+                ground::move_sea
+                    .after(crate::camera::CameraSystems)
                     .run_if(in_state(GameState::Playing)),
             );
     }
@@ -69,31 +85,43 @@ fn light(mut commands: Commands) {
         CascadeShadowConfigBuilder {
             num_cascades: cascades,
             first_cascade_far_bound: 25.0,
-            maximum_distance: if cascades == 1 { 80.0 } else { 180.0 },
+            maximum_distance: if cascades == 1 { 80.0 } else { 260.0 },
             ..default()
         }
         .build(),
-        Transform::from_xyz(-5.0, 6.5, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+        // From the west, a little from the sea: lights the town's front and models everything else.
+        Transform::from_xyz(-6.6, 6.0, -2.6).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }
 
 /// Spawns meshes, each with its own outline.
-struct Stage<'w, 's, 'a> {
-    commands: Commands<'w, 's>,
+pub struct Stage<'w, 's, 'a> {
+    pub commands: Commands<'w, 's>,
     meshes: &'a mut Assets<Mesh>,
     tag: u32,
 }
 
 impl Stage<'_, '_, '_> {
-    fn add(
+    pub fn add(
         &mut self,
         mesh: Mesh,
         material: &Handle<InkMaterial>,
         at: Transform,
     ) -> EntityCommands<'_> {
+        let mesh = self.meshes.add(mesh);
+        self.copy(&mesh, material, at)
+    }
+
+    /// Same mesh at another place: drawn together.
+    fn copy(
+        &mut self,
+        mesh: &Handle<Mesh>,
+        material: &Handle<InkMaterial>,
+        at: Transform,
+    ) -> EntityCommands<'_> {
         self.tag += 1;
         self.commands.spawn((
-            Mesh3d(self.meshes.add(mesh)),
+            Mesh3d(mesh.clone()),
             MeshMaterial3d(material.clone()),
             MeshTag::new(self.tag),
             at,
@@ -101,43 +129,278 @@ impl Stage<'_, '_, '_> {
     }
 }
 
+struct Paints {
+    plain: Handle<InkMaterial>,
+    medium: Handle<InkMaterial>,
+    grass: Handle<InkMaterial>,
+    glass: Handle<InkMaterial>,
+    dark: Handle<InkMaterial>,
+}
+
 fn spawn(
     commands: Commands,
     view: Res<View>,
     strokes: Res<InkStrokes>,
+    obstacles: Res<Obstacles>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<InkMaterial>>,
 ) {
-    let plain = materials.add(strokes.solid(1.0, 1.0));
-    let rock = materials.add(strokes.solid(0.62, 1.0));
-    let glass = materials.add(strokes.solid(0.36, 0.8));
-    let coat = materials.add(strokes.solid(0.45, 1.0));
-    let water = materials.add(strokes.water());
+    let mut paint = |brightness, hatch| materials.add(strokes.solid(brightness, hatch));
+    let paints = Paints {
+        plain: paint(1.0, 1.0),
+        medium: paint(0.62, 1.0),
+        grass: paint(0.5, 0.75),
+        glass: paint(0.36, 0.8),
+        dark: paint(0.3, 0.7),
+    };
+    let bay = &obstacles.0;
     let mut stage = Stage {
         commands,
         meshes: &mut meshes,
-        tag: 0,
+        // 1 is the sea and its foam.
+        tag: 1,
     };
 
-    // Water and quay.
-    stage.add(
-        Plane3d::default().mesh().size(8000.0, 8000.0).build(),
-        &water,
-        Transform::from_xyz(0.0, WATER_LEVEL, 0.0),
+    let grounds = ground::grounds(bay);
+    stage.add(grounds.sand, &paints.plain, Transform::default());
+    stage.add(grounds.grass, &paints.grass, Transform::default());
+    stage.add(grounds.street, &paints.medium, Transform::default());
+
+    draw_solids(&mut stage, &paints, bay);
+    stage
+        .add(street_marks(), &paints.plain, Transform::default())
+        .insert(NotShadowCaster);
+    draw_backdrop(&mut stage, &paints, bay);
+
+    let cloth = figure::Cloth {
+        coat: paints.glass.clone(),
+        trousers: paints.dark.clone(),
+        skin: paints.plain.clone(),
+    };
+    for index in 0..view.current.players.len() {
+        figure::spawn(&mut stage, &cloth, index);
+    }
+    for state in &view.current.boats {
+        boat::spawn(
+            &mut stage,
+            &paints.plain,
+            &paints.medium,
+            &paints.dark,
+            state.id,
+        );
+        boat::spawn_wake(&mut stage, &paints.plain, state.id);
+    }
+}
+
+fn standing(solid: &Solid, height: f32) -> Transform {
+    Transform::from_xyz(solid.center.x, height, solid.center.y)
+        .with_rotation(Quat::from_rotation_y(solid.yaw))
+}
+
+/// Half sizes along local x and z.
+fn extent(solid: &Solid) -> Vec2 {
+    match solid.footprint {
+        Footprint::Box(half) => half,
+        Footprint::Disc(radius) => Vec2::splat(radius),
+    }
+}
+
+fn draw_solids(stage: &mut Stage, paints: &Paints, bay: &Bay) {
+    let trees: Vec<_> = (0..3).map(|seed| stage.meshes.add(tree(seed))).collect();
+    let mut breakwater = Shape::default();
+    for (index, solid) in bay.solids.iter().enumerate() {
+        let half = extent(solid);
+        let seed = index as u64;
+        match solid.kind {
+            SolidKind::Pier => draw_pier(stage, paints, solid),
+            SolidKind::Quay => draw_quay(stage, paints, solid),
+            SolidKind::Breakwater => match solid.footprint {
+                Footprint::Box(_) => {
+                    add_breakwater(&mut breakwater, solid);
+                    stage.add(riprap(solid, seed), &paints.medium, Transform::default());
+                }
+                Footprint::Disc(radius) => {
+                    breakwater.column(
+                        Vec3::new(solid.center.x, solid.bottom, solid.center.y),
+                        18,
+                        (radius, radius),
+                        solid.top - solid.bottom,
+                        Vec2::ZERO,
+                        0.0,
+                    );
+                }
+            },
+            SolidKind::Stairs | SolidKind::Pavement | SolidKind::Crate => {
+                let mut shape = Shape::default();
+                let height = solid.top - solid.bottom;
+                shape.block(
+                    Vec3::new(-half.x, 0.0, -half.y),
+                    Vec3::new(2.0 * half.x, height, 2.0 * half.y),
+                );
+                let paint = if solid.kind == SolidKind::Crate {
+                    // Lid and straps.
+                    shape.block(
+                        Vec3::new(-half.x - 0.04, height - 0.14, -half.y - 0.04),
+                        Vec3::new(2.0 * half.x + 0.08, 0.1, 2.0 * half.y + 0.08),
+                    );
+                    &paints.medium
+                } else {
+                    &paints.plain
+                };
+                stage.add(shape.mesh(), paint, standing(solid, solid.bottom));
+            }
+            SolidKind::LighthouseBase => {
+                let mut shape = Shape::default();
+                shape.column(
+                    Vec3::ZERO,
+                    24,
+                    (half.x * 1.15, half.x),
+                    solid.top - solid.bottom,
+                    Vec2::ZERO,
+                    0.0,
+                );
+                stage.add(shape.mesh(), &paints.plain, standing(solid, solid.bottom));
+                stage.add(riprap(solid, seed), &paints.medium, Transform::default());
+            }
+            SolidKind::Lighthouse => {
+                stage.add(
+                    lighthouse(),
+                    &paints.plain,
+                    standing(solid, solid.top - 34.0),
+                );
+            }
+            SolidKind::Building { floors } => {
+                let size = Vec3::new(2.0 * half.x, solid.top - STREET - 0.16, 2.0 * half.y);
+                let columns = UVec2::new((size.x / 3.1) as u32, (size.z / 3.1) as u32);
+                let (walls, panes) = shapes::office(size, columns, floors);
+                let at = standing(solid, STREET + 0.16);
+                let paint = if seed.is_multiple_of(3) {
+                    &paints.medium
+                } else {
+                    &paints.plain
+                };
+                stage.add(walls, paint, at);
+                stage.add(panes, &paints.glass, at);
+            }
+            SolidKind::Shed => draw_shed(stage, paints, solid),
+            SolidKind::Tank => {
+                let base = bay.terrain(solid.center);
+                let mut shape = Shape::default();
+                shape
+                    .column(
+                        Vec3::Y * -0.5,
+                        28,
+                        (half.x, half.x),
+                        solid.top - base,
+                        Vec2::ZERO,
+                        0.0,
+                    )
+                    .column(
+                        Vec3::Y * (solid.top - base - 0.5),
+                        28,
+                        (half.x + 0.15, 0.6),
+                        1.1,
+                        Vec2::ZERO,
+                        0.0,
+                    );
+                stage.add(shape.mesh(), &paints.plain, standing(solid, base));
+            }
+            SolidKind::Tree => {
+                let ground = solid.bottom + 1.0;
+                let height = solid.top - ground;
+                stage.copy(
+                    &trees[index % trees.len()],
+                    &paints.glass,
+                    Transform::from_xyz(solid.center.x, ground, solid.center.y)
+                        .with_rotation(Quat::from_rotation_y(index as f32 * 2.4))
+                        .with_scale(Vec3::splat(height / 8.0)),
+                );
+            }
+            SolidKind::Rock { seed } => {
+                stage.add(
+                    shapes::basalt(seed, half.x * 1.1, solid.top - solid.bottom),
+                    &paints.medium,
+                    standing(solid, solid.bottom),
+                );
+            }
+        }
+    }
+    stage.add(breakwater.mesh(), &paints.plain, Transform::default());
+}
+
+/// Deck boards, beams and piles. Neighbouring boards are different objects: outlines draw the gaps.
+fn draw_pier(stage: &mut Stage, paints: &Paints, solid: &Solid) {
+    const BOARD: f32 = 0.42;
+    let half = extent(solid);
+    let mut boards = [Shape::default(), Shape::default()];
+    let count = (2.0 * half.y / BOARD).round().max(1.0);
+    let length = 2.0 * half.y / count;
+    let mut random = SimRng::new(17);
+    for i in 0..count as u32 {
+        let spare = random.range(0.0, 0.14);
+        boards[(i & 1) as usize].block(
+            Vec3::new(-half.x - spare, -0.09, -half.y + i as f32 * length),
+            Vec3::new(2.0 * half.x + spare + random.range(0.0, 0.14), 0.09, length),
+        );
+    }
+    let at = standing(solid, solid.top);
+    for boards in boards {
+        stage.add(boards.mesh(), &paints.plain, at);
+    }
+    let mut frame = Shape::default();
+    for side in [-1.0, 1.0] {
+        let x = side * (half.x - 0.3);
+        frame.block(
+            Vec3::new(x - 0.1, -0.36, -half.y),
+            Vec3::new(0.2, 0.26, 2.0 * half.y),
+        );
+        let piles = (2.0 * half.y / 4.4).ceil();
+        for i in 0..=piles as u32 {
+            let z = -half.y + 0.25 + (2.0 * half.y - 0.5) * i as f32 / piles;
+            // Every other pile goes above the deck, to moor boats.
+            let top = if i % 2 == 0 { 0.75 } else { -0.1 };
+            frame.column(
+                Vec3::new(side * (half.x + 0.12), -10.0, z),
+                8,
+                (0.16, 0.14),
+                10.0 + top,
+                Vec2::ZERO,
+                0.3,
+            );
+        }
+    }
+    stage.add(frame.mesh(), &paints.medium, at);
+}
+
+/// Wall, slabs whose joints are outlines, kerb and bollards.
+fn draw_quay(stage: &mut Stage, paints: &Paints, solid: &Solid) {
+    let half = extent(solid);
+    let at = standing(solid, solid.top);
+    let depth = solid.top - solid.bottom;
+    let mut wall = Shape::default();
+    wall.block(
+        Vec3::new(-half.x, -depth, -half.y),
+        Vec3::new(2.0 * half.x, depth - 0.02, 2.0 * half.y),
     );
-    let mut quay = Shape::default();
-    quay.block(
-        Vec3::new(-QUAY, -6.0, -QUAY),
-        Vec3::new(2.0 * QUAY, 5.98, 2.0 * QUAY),
-    );
-    stage.add(quay.mesh(), &plain, Transform::default());
-    // Alternate slabs are separate objects: outlines draw the joints, as thin far away as up close.
+    // Fenders.
+    let mut fenders = Shape::default();
+    let count = (half.x / 4.0) as i32;
+    for i in -count..=count {
+        fenders.block(
+            Vec3::new(i as f32 * 4.0 - 0.15, -2.2, -half.y - 0.16),
+            Vec3::new(0.3, 2.0, 0.16),
+        );
+    }
+    stage.add(wall.mesh(), &paints.plain, at);
+    stage.add(fenders.mesh(), &paints.dark, at);
+
+    let cells = (2.0 * half / 5.0).round();
+    let cell = 2.0 * half / cells;
     let mut slabs = [Shape::default(), Shape::default()];
-    const SLAB: f32 = QUAY / 5.0;
-    for row in -5i32..5 {
-        for column in -5i32..5 {
-            let min = Vec3::new(column as f32, 0.0, row as f32) * SLAB;
-            let corner = |x: f32, z: f32| min + Vec3::new(x, 0.0, z) * SLAB;
+    for row in 0..cells.y as u32 {
+        for column in 0..cells.x as u32 {
+            let min = Vec2::new(column as f32, row as f32) * cell - half;
+            let corner = |x: f32, z: f32| Vec3::new(min.x + x * cell.x, 0.0, min.y + z * cell.y);
             slabs[((row + column) & 1) as usize].face(
                 &[
                     corner(0., 1.),
@@ -150,145 +413,267 @@ fn spawn(
         }
     }
     for slab in slabs {
-        stage.add(slab.mesh(), &plain, Transform::default());
+        stage.add(slab.mesh(), &paints.plain, at);
     }
-    let mut kerb = Shape::default();
-    kerb.block(
-        Vec3::new(QUAY - 0.5, 0.0, -QUAY),
-        Vec3::new(0.5, 0.22, 2.0 * QUAY),
-    )
-    .block(
-        Vec3::new(-QUAY, 0.0, -QUAY),
-        Vec3::new(2.0 * QUAY - 0.5, 0.22, 0.5),
+
+    let mut edge = Shape::default();
+    edge.block(
+        Vec3::new(-half.x, 0.0, -half.y),
+        Vec3::new(2.0 * half.x, 0.14, 0.4),
     );
-    for i in 0..5 {
-        let z = -18.0 + 9.0 * i as f32;
-        kerb.column(
-            Vec3::new(QUAY - 1.3, 0.0, z),
-            10,
-            (0.22, 0.18),
-            0.5,
-            Vec2::ZERO,
-            0.0,
-        )
-        .column(
-            Vec3::new(QUAY - 1.3, 0.5, z),
-            10,
-            (0.32, 0.28),
-            0.14,
-            Vec2::ZERO,
-            0.0,
+    let mut x = -half.x + 5.0;
+    while x < half.x {
+        let foot = Vec3::new(x, 0.14, -half.y + 0.2);
+        edge.column(foot, 10, (0.2, 0.16), 0.36, Vec2::ZERO, 0.0)
+            .column(
+                foot + Vec3::Y * 0.36,
+                10,
+                (0.27, 0.24),
+                0.12,
+                Vec2::ZERO,
+                0.0,
+            );
+        x += 11.0;
+    }
+    stage.add(edge.mesh(), &paints.plain, at);
+}
+
+/// Section of the breakwater, in world space: all sections make one object.
+fn add_breakwater(shape: &mut Shape, solid: &Solid) {
+    let half = extent(solid);
+    let turn = Quat::from_rotation_y(solid.yaw);
+    let at = |x: f32, y: f32, z: f32| {
+        Vec3::new(solid.center.x, y, solid.center.y) + turn * Vec3::new(x * half.x, 0.0, z * half.y)
+    };
+    let along = turn * Vec3::Z;
+    let (top, bottom) = (solid.top, solid.bottom);
+    shape.face_towards(
+        &[
+            at(-1., top, -1.),
+            at(-1., top, 1.),
+            at(1., top, 1.),
+            at(1., top, -1.),
+        ],
+        Vec3::Y,
+        along,
+    );
+    for side in [-1.0, 1.0] {
+        shape.face_towards(
+            &[
+                at(side, bottom, -1.),
+                at(side, bottom, 1.),
+                at(side, top, 1.),
+                at(side, top, -1.),
+            ],
+            turn * Vec3::X * side,
+            Vec3::new(0.4, 0.8, 0.4),
         );
-    }
-    stage.add(kerb.mesh(), &plain, Transform::default());
-
-    // The four subjects.
-    stage.add(
-        shapes::sphere(2.0),
-        &plain,
-        Transform::from_xyz(5.5, 2.0, 2.0),
-    );
-    let (walls, panes) = shapes::office(Vec3::new(14.0, 19.0, 10.0), UVec2::new(5, 4), 6);
-    let place = Transform::from_xyz(-10.0, 0.0, -9.0);
-    stage.add(walls, &plain, place);
-    stage.add(panes, &glass, place);
-    stage.add(
-        basalt(7, 4.4, 7.5),
-        &rock,
-        Transform::from_xyz(8.5, -0.2, -7.5),
-    );
-    stage.add(
-        basalt(23, 9.0, 15.0),
-        &rock,
-        Transform::from_xyz(48.0, WATER_LEVEL - 1.0, -42.0),
-    );
-
-    // Far shore: one outline per building, so that haze flattens them into planes.
-    let mut random = sim::SimRng::new(11);
-    for row in 0..3 {
-        let distance = [210.0, 420.0, 800.0][row];
-        for i in 0..16 {
-            let width = random.range(0.05, 0.085) * distance;
-            let height = random.range(0.05, 0.2) * distance * if row == 2 { 1.25 } else { 0.8 };
-            let angle = -1.25 + 0.105 * i as f32 + random.range(-0.03, 0.03);
-            let mut tower = Shape::default();
-            tower.block(
-                Vec3::new(-width / 2.0, -8.0, -width / 2.0),
-                Vec3::new(width, height, width * 0.8),
-            );
-            if random.unit() > 0.5 {
-                let top = Vec3::new(-width * 0.2, height - 8.0, -width * 0.2);
-                tower.block(top, Vec3::new(width * 0.4, height * 0.12, width * 0.3));
-            }
-            let at = Vec3::new(angle.sin(), 0.0, -angle.cos()) * distance;
-            let turn = Quat::from_rotation_y(-angle + random.range(-0.4, 0.4));
-            stage.add(
-                tower.mesh(),
-                &plain,
-                Transform::from_translation(at).with_rotation(turn),
-            );
-        }
-    }
-    stage.add(
-        lighthouse(),
-        &plain,
-        Transform::from_xyz(118.0, WATER_LEVEL, -190.0),
-    );
-
-    for index in 0..view.current.players.len() {
-        let mut figure = Shape::default();
-        figure
-            .column(Vec3::ZERO, 8, (0.34, 0.2), 1.45, Vec2::ZERO, 0.0)
-            .column(Vec3::Y * 1.45, 8, (0.17, 0.12), 0.3, Vec2::ZERO, 0.0);
-        stage
-            .add(figure.mesh(), &coat, Transform::default())
-            .insert(Figure(index));
     }
 }
 
-/// Cluster of broken basalt columns.
-fn basalt(seed: u64, radius: f32, height: f32) -> Mesh {
-    let mut random = sim::SimRng::new(seed);
+/// Tumbled blocks at the foot of a wall, in world space.
+fn riprap(solid: &Solid, seed: u64) -> Mesh {
+    let mut random = SimRng::new(seed);
     let mut shape = Shape::default();
-    let cell = radius * 0.26;
-    for row in -4i32..=4 {
-        for column in -4i32..=4 {
-            let x = (column as f32 + 0.5 * (row & 1) as f32) * cell * 3f32.sqrt();
-            let z = row as f32 * cell * 1.5;
-            let edge = Vec2::new(x, z * 1.25).length() / radius;
-            if edge > 1.0 {
-                continue;
+    let mut block = |at: Vec2, random: &mut SimRng| {
+        let size = random.range(0.8, 1.7);
+        let top = random.range(0.2, 1.5);
+        shape.column(
+            Vec3::new(at.x, -3.0, at.y),
+            random.range(4.0, 6.99) as u32,
+            (size * 1.25, size),
+            3.0 + top,
+            Vec2::new(random.range(-0.5, 0.5), random.range(-0.5, 0.5)),
+            random.range(0.0, 3.0),
+        );
+    };
+    match solid.footprint {
+        Footprint::Box(half) => {
+            let turn = Quat::from_rotation_y(solid.yaw);
+            for side in [-1.0, 1.0] {
+                let mut z = -half.y;
+                while z < half.y {
+                    let x = side * (half.x + random.range(0.2, 2.0));
+                    let offset = turn * Vec3::new(x, 0.0, z);
+                    block(solid.center + offset.xz(), &mut random);
+                    z += random.range(0.9, 1.8);
+                }
             }
-            let top = height * (1.0 - edge * edge * 0.75) * random.range(0.72, 1.05);
-            let tilt = Vec2::new(random.range(-0.35, 0.35), random.range(-0.1, 0.5));
-            shape.column(
-                Vec3::new(x, -1.0, z),
-                6,
-                (cell * 1.0, cell * 0.97),
-                top + 1.0,
-                tilt,
-                std::f32::consts::FRAC_PI_6,
-            );
+        }
+        Footprint::Disc(radius) => {
+            let mut angle = 0.0;
+            while angle < std::f32::consts::TAU {
+                let out = radius * 1.08 + random.range(0.2, 2.0);
+                block(solid.center + Vec2::from_angle(angle) * out, &mut random);
+                angle += random.range(0.9, 1.8) / out;
+            }
         }
     }
     shape.mesh()
+}
+
+/// Gabled warehouse with a large door towards the sea.
+fn draw_shed(stage: &mut Stage, paints: &Paints, solid: &Solid) {
+    let half = extent(solid);
+    let height = solid.top - STREET;
+    let ridge = height + 2.2;
+    let at = |x: f32, y: f32, z: f32| Vec3::new(x * half.x, y, z * half.y);
+    let mut walls = Shape::default();
+    walls.block(
+        Vec3::new(-half.x, 0.0, -half.y),
+        Vec3::new(2.0 * half.x, height, 2.0 * half.y),
+    );
+    for x in [-1.0, 1.0] {
+        walls.face_towards(
+            &[at(x, height, -1.), at(x, height, 1.), at(x, ridge, 0.)],
+            Vec3::X * x,
+            Vec3::Y,
+        );
+    }
+    let mut roof = Shape::default();
+    for z in [-1.0, 1.0] {
+        let eave = height - 0.25;
+        roof.face_towards(
+            &[
+                at(-1.04, eave, 1.1 * z),
+                at(1.04, eave, 1.1 * z),
+                at(1.04, ridge + 0.05, 0.),
+                at(-1.04, ridge + 0.05, 0.),
+            ],
+            Vec3::new(0.0, 1.0, z),
+            Vec3::new(0.0, -1.0, z),
+        );
+    }
+    let mut doors = Shape::default();
+    for x in [-0.55, 0.1] {
+        doors.block(
+            Vec3::new(x * half.x, 0.0, -half.y - 0.08),
+            Vec3::new(0.45 * half.x, height * 0.72, 0.08),
+        );
+    }
+    let place = standing(solid, STREET);
+    stage.add(walls.mesh(), &paints.plain, place);
+    stage.add(roof.mesh(), &paints.medium, place);
+    stage.add(doors.mesh(), &paints.glass, place);
+}
+
+/// Dashes in the middle of the streets, crossings at the corners.
+fn street_marks() -> Mesh {
+    let mut shape = Shape::default();
+    let mut mark = |center: Vec2, half: Vec2| {
+        let at =
+            |x: f32, z: f32| Vec3::new(center.x + x * half.x, STREET - 0.03, center.y + z * half.y);
+        shape.face(
+            &[at(-1., 1.), at(1., 1.), at(1., -1.), at(-1., -1.)],
+            Vec3::X,
+        );
+    };
+    // Streets run between the plots: every 35 m eastwards, every 33 m inland.
+    for column in 0..4 {
+        let x = -34.5 + 35.0 * column as f32;
+        for i in 0..32 {
+            let z = 150.0 + 4.5 * i as f32;
+            // Nothing in the middle of crossroads.
+            let crossroads = (z - 186.5).rem_euclid(33.0);
+            if (6.5..26.5).contains(&crossroads) {
+                mark(Vec2::new(x, z), Vec2::new(0.09, 1.1));
+            }
+        }
+        for row in 0..4 {
+            let z = 157.5 + 33.0 * row as f32;
+            for stripe in -3..=3 {
+                mark(Vec2::new(x + stripe as f32 * 1.05, z), Vec2::new(0.26, 1.5));
+            }
+        }
+    }
+    shape.mesh()
+}
+
+/// Conifer, 8 m high.
+fn tree(seed: u64) -> Mesh {
+    let mut random = SimRng::new(seed);
+    let mut shape = Shape::default();
+    shape.column(Vec3::Y * -0.5, 6, (0.24, 0.16), 2.4, Vec2::ZERO, 0.0);
+    let mut height = 1.3;
+    for (radius, rise) in [(2.0, 3.0), (1.6, 2.8), (1.1, 2.9)] {
+        let lean = Vec3::new(random.range(-0.15, 0.15), height, random.range(-0.15, 0.15));
+        shape.column(
+            lean,
+            7,
+            (radius * random.range(0.9, 1.1), 0.05),
+            rise,
+            Vec2::ZERO,
+            random.range(0.0, 1.0),
+        );
+        height += 1.9;
+    }
+    shape.mesh()
+}
+
+/// Towers behind the town and islands at sea: one outline each, flattened by the haze.
+fn draw_backdrop(stage: &mut Stage, paints: &Paints, bay: &Bay) {
+    let mut random = SimRng::new(11);
+    for row in 0..3 {
+        let distance = [345.0, 430.0, 540.0][row];
+        for i in 0..13 {
+            let width = random.range(20.0, 34.0);
+            let height = random.range(45.0, 100.0) + 22.0 * row as f32;
+            let x = (i as f32 - 6.0) * 40.0 + 18.0 + random.range(-9.0, 9.0);
+            let z = distance + random.range(-14.0, 14.0);
+            let base = bay.terrain(Vec2::new(x, z)).max(0.0) - 4.0;
+            let mut tower = Shape::default();
+            tower.block(
+                Vec3::new(-width / 2.0, 0.0, -width / 2.0),
+                Vec3::new(width, height, width * 0.8),
+            );
+            if random.unit() > 0.4 {
+                tower.block(
+                    Vec3::new(-width * 0.2, height, -width * 0.2),
+                    Vec3::new(width * 0.4, height * 0.1, width * 0.3),
+                );
+            }
+            stage.add(
+                tower.mesh(),
+                &paints.plain,
+                Transform::from_xyz(x, base, z)
+                    .with_rotation(Quat::from_rotation_y(random.range(-0.3, 0.3))),
+            );
+        }
+    }
+    for (x, z, radius, height) in [
+        (-900.0, -1300.0, 260.0, 95.0),
+        (-640.0, -1650.0, 300.0, 60.0),
+        (980.0, -1500.0, 340.0, 120.0),
+    ] {
+        let mut island = Shape::default();
+        island
+            .column(
+                Vec3::Y * -20.0,
+                11,
+                (radius, radius * 0.45),
+                20.0 + height * 0.7,
+                Vec2::new(0.05, 0.0),
+                0.4,
+            )
+            .column(
+                Vec3::new(-radius * 0.1, height * 0.6, 0.0),
+                9,
+                (radius * 0.45, radius * 0.1),
+                height * 0.4,
+                Vec2::ZERO,
+                0.0,
+            );
+        stage.add(island.mesh(), &paints.plain, Transform::from_xyz(x, 0.0, z));
+    }
 }
 
 fn lighthouse() -> Mesh {
     let mut shape = Shape::default();
     shape
         .column(
-            Vec3::new(0.0, -2.0, 0.0),
-            9,
-            (17.0, 11.0),
-            6.0,
-            Vec2::ZERO,
-            0.2,
-        )
-        .column(
             Vec3::new(0.0, 4.0, 0.0),
             14,
-            (3.6, 2.3),
+            (3.4, 2.2),
             24.0,
             Vec2::ZERO,
             0.0,
@@ -318,17 +703,4 @@ fn lighthouse() -> Mesh {
             0.0,
         );
     shape.mesh()
-}
-
-fn move_figures(
-    fixed: Res<Time<Fixed>>,
-    view: Res<View>,
-    mut figures: Query<(&Figure, &mut Transform)>,
-) {
-    for (figure, mut transform) in &mut figures {
-        if let Some(player) = view.player(figure.0, fixed.overstep_fraction()) {
-            transform.translation = player.position;
-            transform.rotation = Quat::from_rotation_y(player.yaw);
-        }
-    }
 }
