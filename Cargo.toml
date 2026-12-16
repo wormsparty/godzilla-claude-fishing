@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+sim = { path = "crates/sim" }
+render_ink = { path = "crates/render_ink" }
+bevy = { version = "=0.20.1", default-features = false }
+bevy_ecs = { version = "=0.20.1", default-features = false, features = ["std"] }
+# `libm`: same trigonometry on every platform, so a replay gives the same state on the web and natively.
+bevy_math = { version = "=0.20.1", default-features = false, features = ["std", "libm", "serialize"] }
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.release]
+debug = false
+
+# Web: size first.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"
+panic = "abort"

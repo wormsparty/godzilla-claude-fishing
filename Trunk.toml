@@ -1,0 +1,13 @@
+# At the root, not in web/: trunk reads it from the directory where it is started.
+[build]
+target = "web/index.html"
+dist = "dist/dev"
+# WebGL2 runs everywhere. `web/build.sh` also makes the WebGPU version.
+features = ["webgl2"]
+
+[watch]
+ignore = ["captures", "dist", "target", ".tools"]
+
+[tools]
+wasm_bindgen = "0.2.130"
+wasm_opt = "version_134"

@@ -1,0 +1,267 @@
+# LIGNE DE FOND (titre de travail)
+
+Jeu 3D en Rust. On pêche tranquillement dans une baie. Puis quelque chose de colossal remonte du fond.
+
+Ce fichier est à la fois la vision, le plan d'implémentation et les consignes pour l'agent qui code.
+**État (2026-12-16) : M0 terminé, M1 codé.**
+- Palette Danger refaite en noir et rose à la demande de l'utilisateur ; variante A appliquée, pas encore confirmée. Calme et Présages : pas encore d'avis.
+- **Prochaine étape :** obtenir cet accord, puis commencer M2 (baie, ponton, personnage, caméra, barque, vagues). Ne pas commencer M2 sans lui.
+- Pas de dépôt git : rien n'est versionné.
+
+---
+
+## 1. Règles non négociables
+
+1. **Création originale.** Ni Godzilla ni aucun monstre, logo, cri, musique ou scène existants. L'image de référence fournie par l'utilisateur ne donne que des *principes de rendu* (§4) : ne pas la copier dans le dépôt, ni reproduire son personnage, sa pose, sa composition ou sa palette exacte.
+2. **Ton sérieux.** Pas de gag ni de clin d'œil au joueur. Le cool vient du calme face au gigantesque.
+3. **L'échelle avant tout.** Le monstre doit toujours paraître immense : lenteur, brume, son en retard, caméra basse.
+4. **Compilable en WASM à chaque jalon.** Un jalon qui casse le build web n'est pas terminé.
+5. **Simulation séparée de la présentation** (§6), pour rendre la coop P2P possible sans réécriture.
+6. **Ne pas implémenter le réseau en phase 1.** Seulement respecter les contraintes du §9.
+
+## 2. Déroulement
+
+Une partie dure 15 à 20 minutes. Lieu unique : une baie avec ponton, barque à moteur, digue, phare, petit port, puis une ville de bureaux en arrière-plan. Le joueur circule librement, à pied ou en barque.
+
+| Acte | Contenu | Passage à la suite |
+|---|---|---|
+| 1. Calme | Pêche, ciel bleu, musique douce | 3 prises **et** 4 min de jeu, ou 8 min au total |
+| 2. Présages | Les oiseaux partent, la radio grésille, les poissons fuient tous dans le même sens, l'eau se retire, une lueur apparaît sous la surface | 60 à 90 s |
+| 3. Émergence | La ligne se tend, impossible à ramener. La musique se coupe : 3 s de silence. Le monstre se lève | Séquence d'environ 40 s, joueur toujours aux commandes |
+| 4. Dévastation | Fuite et survie, selon la position du joueur (ci-dessous) | Arrivée au phare |
+| 5. Riposte | Accrocher le monstre avec le treuil-harpon du port et l'attirer vers le dépôt de carburant | 3 points d'ancrage posés |
+| 6. Sortie | Le joueur s'éloigne sur la digue, tout explose derrière lui. Plan final, titre, générique | Fin |
+
+**Idée centrale :** la lueur qui attire les poissons pendant l'acte 1 est le leurre du monstre. Le joueur croyait pêcher, c'est lui qu'on pêchait. Ne jamais l'expliquer par du texte, seulement le montrer.
+
+**Acte 4, deux situations, une même attaque :**
+- **Sur l'eau :** les ondes de choc lèvent des vagues énormes. Les prendre de face, garder de la vitesse, éviter les débris.
+- **En ville :** les immeubles s'effondrent. Lire les fissures et les ombres, courir, traverser les rues avant la chute.
+
+On peut passer d'une situation à l'autre. Un échec ramène au dernier point de passage en moins de 3 s.
+
+## 3. Mécaniques
+
+### Pêche
+1. **Lancer :** maintenir clic gauche pour la puissance, relâcher. La souris vise.
+2. **Attendre (10 à 35 s) :** l'attente est du jeu. Au choix :
+   - de petites tractions (clic droit) attirent le poisson ; trop souvent, elles le font fuir ;
+   - lire l'eau : ombres, ronds et oiseaux indiquent les bons endroits ;
+   - régler la radio, boire un café, s'asseoir. Rester tranquille augmente la chance d'une belle prise.
+3. **Touche :** 1 à 3 fausses touches (le bouchon frémit), puis la vraie (il plonge, son net). Ferrer dans une fenêtre de 0,6 s.
+4. **Combat :** garder la tension dans la zone sûre. Clic gauche mouline, la souris oppose la canne à la fuite du poisson. Trop tendu casse, trop lâche décroche.
+5. **Prise :** présentation courte du poisson, entrée dans le carnet. 8 espèces, dont 2 avec des marques de brûlure qui annoncent la suite.
+
+La tension se lit sur la canne, la ligne et le son, pas sur une jauge (jauge optionnelle en accessibilité).
+
+### Ton « film d'action »
+Le héros trop cool pour regarder les explosions est une **référence d'ambiance**, pas une mécanique : ni jauge, ni bonus, ni touche dédiée. Elle guide la mise en scène :
+- héros calme, gestes économes, aucune panique dans les animations ;
+- contre-jours, silhouettes nettes, caméra basse aux moments forts ;
+- explosions et effondrements calés sur la musique ;
+- quelques moments forts mis en scène, surtout à l'acte 6. Rares, donc marquants.
+
+Un éventuel ralenti est **purement visuel** : la simulation garde son rythme (nécessaire pour la coop).
+
+### Contrôles
+WASD par position physique des touches (`KeyCode`), donc ZQSD en AZERTY ; l'utilisateur est en QWERTZ, souris pour la caméra, Maj courir, E interagir / monter en barque, Échap pause. Remappage prévu via une table d'actions.
+
+## 4. Direction artistique
+
+Principes retenus de la référence : encre dominante, hachures qui suivent le volume, aplats francs, silhouettes lisibles, contours nerveux, trame légère.
+
+**Palettes** (4 couleurs au plus par scène, données dans un fichier, interpolées sur commande) :
+
+| Moment | Encre | Ombre | Aplat principal | Lumière |
+|---|---|---|---|---|
+| Calme | `#14202B` | `#3F6C80` | `#8EC9D6` | `#F3EBD8` |
+| Présages | `#141726` | `#4A4A6A` | `#A79BB5` | `#EFD9C0` |
+| Danger | `#0B090C` | `#3A1A2C` | `#FF4F93` | `#FFE9F0` |
+
+Au réveil, le ciel ne fait pas un fondu : une **onde de couleur** part du monstre et balaie le ciel en 2 s, sur le premier temps de la musique.
+
+**Rendu, dans l'ordre :**
+1. Éclairage quantifié en 3 tons, converti en couleurs de palette (aucune couleur hors palette).
+2. Hachures par textures de tons, choisies selon la luminosité. Direction donnée par un attribut de sommet (`flow`), sinon projection triplanaire. Ancrées à l'objet, densité stable à l'écran : pas d'effet rideau de douche.
+3. Contours en post-traitement depuis profondeur, normales et identifiant d'objet. Épaisseur irrégulière, plus forte sur la silhouette.
+4. Trame de points dans les demi-tons seulement.
+5. Brume en 2 ou 3 plans aplatis, pour l'échelle et la lisibilité.
+6. Vibration du trait à 8 images/s ; animation du monstre cadencée à 12 images/s. Les deux désactivables.
+
+Explosions, fumée, écume : formes dessinées, aplats et contours, jamais de particules réalistes floues.
+
+## 5. Le monstre : THALGRUN (nom de travail)
+
+À concevoir pour une silhouette reconnaissable en une seconde, et distincte des kaijus connus :
+- environ 140 m ; **quadrupède** en appui sur deux bras avant démesurés, arrière-train bas, pas de longue queue ni de plaques dorsales ;
+- corps en dalles de basalte et tissus abyssaux, fissures lumineuses ;
+- tête sans yeux visibles, gueule à ouverture **verticale** ;
+- **couronne** de six bois courbes autour de la tête, portant des filaments lumineux (les leurres) ;
+- épaves, filets et chaînes pris dans la carapace.
+
+**Attaques** (chacune avec annonce lisible, impact, répit) :
+- **Lances :** la couronne se charge, des lasers traversent le ciel puis s'abattent en lignes sur la baie ou la ville.
+- **Frappe :** un bras s'abat, onde de choc sur le sol et l'eau.
+- **Appel :** un cri courbe la brume, coupe l'électricité, souffle les vitres.
+- **Filaments :** balayage au sol pour attraper le joueur (acte 5).
+
+Comportement : machine à états dirigée par un *metteur en scène* qui choisit l'attaque selon la position des joueurs et le rythme. Il poursuit un but et ignore presque le joueur jusqu'à l'acte 5.
+
+Locomotion : marche procédurale avec IK des appuis. Tout pas produit secousse, son retardé par la distance, vague ou poussière.
+
+## 6. Technique
+
+Versions vérifiées sur crates.io le 2026-12-16 ; `rustc` 1.99.1 et la cible `wasm32-unknown-unknown` sont installés.
+
+| Besoin | Choix | Remarque |
+|---|---|---|
+| Moteur | `bevy` 0.20.1 | Consulter la doc **de cette version** avant de coder : l'API change à chaque version |
+| Physique | `avian3d` 0.8.0 | Personnage et gros débris seulement |
+| Audio | `bevy_kira_audio` 0.27.1 | Pistes synchronisées |
+| Chargement | `bevy_asset_loader` 0.28.1 | |
+| Particules | Système maison, instancié, sur CPU | `bevy_hanabi` dépend du calcul GPU, à éviter pour garder WebGL2 possible |
+| Musique | `fundsp` 0.23.0, hors ligne | Dans l'outil, pas dans le jeu |
+
+**Outils web :** `trunk`, `wasm-bindgen` et `wasm-opt` sont dans `.tools/bin` (hors git, à mettre dans le `PATH`). `mold` et `blender` manquent et ne sont pas requis.
+
+**Web :** WebGPU en cible principale, WebGL2 en repli avec effets réduits. Donc : pas de compute shader obligatoire, pas de thread supposé, pas d'accès fichier direct, audio démarré après un clic, capture souris sur action du joueur.
+
+```
+Cargo.toml            workspace
+crates/
+  sim/                règles pures : pêche, vagues, monstre, destruction, actes. Sans rendu ni audio
+  game/               application Bevy : rendu, caméra, audio, entrées, UI
+  render_ink/         matériaux, hachures, contours, palettes (WGSL)
+tools/
+  forge/              génère le monstre et les immeubles en .glb
+  music/              génère les pistes audio
+assets/               config/*.ron, shaders, modèles, audio
+web/                  index.html, config trunk
+```
+
+**Flux :** entrées → `PlayerCommand` → `sim` (60 Hz fixe) → `SimEvent` → rendu, son, caméra. Le rendu lit la simulation et ne l'écrit jamais. Dans `sim`, dépendre seulement de `bevy_ecs`, `bevy_math` et équivalents.
+
+### Vagues
+Hauteur = somme de vagues de Gerstner + ondes de choc actives `{origine, départ, amplitude, vitesse}`. C'est une fonction pure du temps et des événements, écrite **une fois en Rust et une fois en WGSL**, avec un test comparant les deux sur des points fixes. La barque flotte avec 4 à 6 points d'échantillonnage et suit donc exactement ce qu'on voit. Pas de simulation de fluide.
+
+### Immeubles
+Prédécoupés par `forge` en étages et morceaux. Intact = un seul maillage. États : intact → fissuré → effondrement → ruine. L'effondrement est animé dans la simulation (affaissement, bascule, poussière) ; seuls quelques gros débris dangereux utilisent la physique, le reste est visuel. Nombre de débris plafonné et recyclé.
+
+### Monstre
+`forge` le décrit en champs de distance, le convertit en maillage (surface nets), calcule squelette, poids et attribut `flow`, puis exporte en `.glb`. Un modèle fait par un artiste pourra le remplacer en gardant les mêmes noms d'os.
+
+### Performance
+- Natif : 60 images/s en 1440p sur la RTX 4060 Ti de développement, avec large marge.
+- Web : 60 images/s en 1080p sur la même machine, 30 au minimum sur GPU intégré récent.
+- Téléchargement web visé : moins de 40 Mo compressés. Mesurer à chaque jalon.
+
+## 7. Son et musique
+
+Tout est original, composé dans `tools/music`.
+
+- **Calme :** 72 BPM, guitare feutrée, piano électrique, clapot. 3 pistes superposées selon l'activité.
+- **Danger :** synthwave à 108 BPM, mineur. Basse en arpège, caisse claire à grande réverbération, nappes, lead. Pistes activées selon l'intensité : base, batterie, arpège, lead, chœurs.
+- **Transition :** la radio déforme le thème calme, silence de 3 s, cri, puis entrée de la basse sur un temps fort. Le thème danger **reprend la mélodie du thème calme**.
+- Une horloge musicale expose mesure et temps : ciel, lances et explosions s'y calent. Les attaques s'alignent sur le temps, jamais au détriment de la réaction du joueur.
+- Les sons lointains arrivent en retard (343 m/s). C'est un des meilleurs indices d'échelle.
+
+## 8. Jalons
+
+Chaque jalon se termine par : critères remplis, tests verts, build natif **et** web, captures regardées, état mis à jour en tête de ce fichier.
+
+**M0, socle.** Workspace, fenêtre, build web servi par trunk, boucle fixe, commandes joueur, outils de test du §10.
+→ Un cube s'affiche en natif et dans le navigateur ; un replay rejoué donne le même état.
+
+**M1, style.** `render_ink` complet sur une scène test (sphère, immeuble, bloc rocheux, eau), palettes et onde de couleur.
+→ Captures des 3 palettes validées **par l'utilisateur** avant d'aller plus loin. Hachures stables en mouvement.
+
+**M2, baie et déplacements.** Terrain, ponton, port, ville simple, personnage, caméra, barque, vagues.
+→ On fait le tour de la baie à pied et en barque ; la barque colle aux vagues.
+
+**M3, pêche.** Boucle complète, 8 espèces, radio, café, carnet, musique calme.
+→ 10 minutes agréables sans rien d'autre. Jalon à ne pas bâcler : sans vrai calme, pas de surprise.
+
+**M4, monstre.** `forge`, maillage, squelette, marche, cri, état d'attente.
+→ Silhouette identifiable en aplat noir ; impression d'échelle depuis le ponton. Validation de l'utilisateur.
+
+**M5, bascule.** Présages, émergence, onde de couleur, transition musicale, lances dans le ciel.
+→ Enchaînement continu de l'acte 1 à 3, sans coupure ni chargement. **C'est la démo à montrer.**
+
+**M6, dévastation.** Ondes de choc, vagues géantes, effondrements, metteur en scène, points de passage.
+→ Jouable de bout en bout sur l'eau et en ville ; images par seconde tenues au pire moment.
+
+**M7, riposte et fin.** Treuil-harpon, sortie, mise en scène des moments forts, générique.
+→ Partie complète de 15 à 20 min.
+
+**M8, finition.** Menus, options, accessibilité, équilibrage, poids web, navigateurs (Chrome, Firefox, Safari).
+
+**Phase 2, coop P2P.** Voir §9.
+
+**Plus gros risques :** qualité du monstre procédural (M4), stabilité des hachures (M1), coût web des contours et de la destruction (M1, M6). Faire un prototype rapide de chacun au début du jalon concerné. À couper en premier si besoin : filaments, chœurs, nombre d'espèces.
+
+## 9. Coop P2P : ce qu'il faut respecter dès la phase 1
+
+Direction envisagée : 2 à 4 joueurs, WebRTC avec `matchbox_socket`, un joueur hôte fait autorité, prédiction locale de son propre personnage. Plus tolérant qu'un rollback complet pour un jeu coop avec physique. À confirmer en début de phase 2. Un petit serveur de mise en relation reste nécessaire, et un relais TURN pour certains réseaux.
+
+Au 2026-12-16, `bevy_ggrs` et `bevy_matchbox` ciblent encore Bevy 0.19 ; `matchbox_socket` s'utilise sans Bevy.
+
+Contraintes dès maintenant :
+- jamais de « le joueur » unique : `PlayerId`, requêtes sur N joueurs, un test avec 2 joueurs simulés ;
+- toute action passe par un `PlayerCommand` sérialisable ;
+- hasard uniquement via un générateur à graine stocké dans la simulation ;
+- temps = numéro de tick, jamais l'horloge système ;
+- identifiants stables pour tout ce qui sera synchronisé, pas les `Entity` ;
+- `SimEvent` et état sérialisables ;
+- caméra, ralenti et pause n'influencent pas la simulation.
+
+## 10. Travailler sur ce dépôt
+
+Commandes à mettre en place en M0 :
+
+```sh
+cargo run -p game                                   # jouer
+cargo run -p game -- --act 3 --seed 42              # démarrer à un acte
+cargo run -p game -- --replay f.ron --shot out.png  # capture reproductible
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run -p game -- --view 0 --palette danger --shot out.png   # point de vue fixe, sans fenêtre
+PATH=$PWD/.tools/bin:$PATH trunk serve web/index.html           # version web de développement (WebGL2)
+tools/web_check/run.sh dist/web "?view=3" captures/web.png 8     # essai dans Firefox sans fenêtre
+web/build.sh                                        # version web finale, WebGPU + WebGL2, dans dist/web
+```
+
+Toutes les options : `crates/game/src/options.rs`. Sur le web, les mêmes par l'adresse : `?act=3&seed=42`.
+Touches d'essai du style (M1) : 1, 2, 3 changent de palette en fondu ; Maj + 1, 2, 3 envoient l'onde.
+
+- **Regarder le résultat.** Pour tout changement visuel, produire une capture et l'examiner. Un test vert ne dit rien du style.
+- **Régler par les données.** Durées, palettes, forces, probabilités dans `assets/config/*.ron`, rechargés à chaud.
+- **Tester la simulation sans fenêtre :** tension de ligne, probabilités de touche, vagues Rust/WGSL, enchaînement des actes, replays.
+- Pas de `unwrap()` en jeu hors initialisation. Pas de nouvelle dépendance sans vérifier sa compatibilité Bevy 0.20 et WASM.
+- Code et identifiants en anglais, textes du jeu en français via un fichier de traduction.
+- Noter ici toute décision qui change le plan, avec sa raison.
+
+## 11. Décisions
+
+Validé par l'utilisateur le 2026-12-16 :
+- Le monstre et la musique sont **générés par code** (`tools/forge`, `tools/music`).
+- « Ne pas regarder l'explosion » donne le ton, ce n'est ni une mécanique ni une image à reproduire.
+
+Laissé au choix de l'agent, donc retenu :
+- **Vue :** troisième personne, pour montrer un personnage minuscule face au monstre.
+- **Fin :** le monstre est repoussé et replonge, il n'est pas tué.
+- **Héros :** personne taciturne, ciré sombre, sans nom ni dialogue.
+- **Décor :** port imaginaire, sans pays identifiable.
+- **Après la fin :** pas de mode libre en phase 1.
+
+Prises pendant M0 et M1 (2026-12-16) :
+- **Shaders en WESL**, le format de Bevy 0.20, et non en WGSL simple. Ils sont intégrés au binaire par `render_ink`, pas dans `assets/`.
+- **Rendu en deux passes, sans prépasse :** la passe 3D écrit lumière, identifiant, encre, distance et normale dans une seule cible flottante (`packing.wesl`) ; `composite.wesl` dessine ensuite avec la palette. Moins coûteux, et identique en WebGL2. Conséquence : pas de MSAA ni de transparence dans la passe 3D ; le lissage vient de SMAA.
+- **`flow` contient des coordonnées de surface en mètres** (traits le long de x), pas une direction : une direction seule ne suffit pas à ancrer les traits sur une forme courbe.
+- **Deux binaires web**, car Bevy fixe l'API graphique à la compilation ; `web/choose.html` choisit dans le navigateur. `Trunk.toml` est à la racine, là où trunk le cherche.
+- **`tools/forge` et `tools/music`**, ainsi qu'`avian3d`, l'audio et `bevy_asset_loader`, seront ajoutés au jalon qui les utilise.
+- **Un replay contient la configuration de la simulation** : modifier `sim.ron` n'invalide pas les anciens.
+
+Mesures de M1 : environ 2,5 ms par image en 1440p sur la RTX 4060 Ti (scène test) ; web 7,6 Mo (WebGL2) et 6,8 Mo (WebGPU) compressés ; 60 images/s dans Firefox en 720p.
+À vérifier plus tard : capture de la souris dans le navigateur, rechargement à chaud des `.ron`, GPU intégré, Chrome et Safari, replay identique entre natif et web, cadrage des nuages près du zénith.
+
+Demandé par l'utilisateur le 2026-12-16 : palette Danger en **noir et rose**, à la place de l'orange et violet.

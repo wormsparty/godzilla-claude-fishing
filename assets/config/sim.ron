@@ -1,0 +1,9 @@
+(
+    player: (
+        walk_speed: 1.7,
+        run_speed: 4.6,
+        acceleration: 10.0,
+        turn_speed: 9.0,
+        area_half_extent: 23.0,
+    ),
+)

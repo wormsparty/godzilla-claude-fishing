@@ -1,0 +1,7 @@
+[env]
+# `cargo run -p game` runs with crates/game as manifest dir; assets live at the workspace root.
+BEVY_ASSET_ROOT = { value = "", relative = true }
+
+[target.x86_64-unknown-linux-gnu]
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]

@@ -1,0 +1,23 @@
+(
+    style: (
+        outline: 2.2,
+        wobble: 0.8,
+        wobble_rate: 8.0,
+        halftone_cell: 6.0,
+        haze: (90.0, 260.0, 700.0),
+        drawing_rate: 12.0,
+    ),
+    wave_seconds: 2.0,
+    calm: (
+        ink: "#14202B", shadow: "#3F6C80", main: "#8EC9D6", light: "#F3EBD8",
+        cloud_cover: 0.55, cloud_darkness: 0.0,
+    ),
+    omens: (
+        ink: "#141726", shadow: "#4A4A6A", main: "#A79BB5", light: "#EFD9C0",
+        cloud_cover: 0.7, cloud_darkness: 0.0,
+    ),
+    danger: (
+        ink: "#0B090C", shadow: "#3A1A2C", main: "#FF4F93", light: "#FFE9F0",
+        cloud_cover: 0.85, cloud_darkness: 1.0,
+    ),
+)

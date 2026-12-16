@@ -1,0 +1,16 @@
+// Physical key positions, named after a US keyboard. W, A, S and D are the same on QWERTZ;
+// KeyY and KeyZ are swapped there (KeyZ is the key labelled Y).
+(
+    look_sensitivity: 0.0022,
+    bindings: {
+        Forward: [Key(KeyW), Key(ArrowUp)],
+        Back: [Key(KeyS), Key(ArrowDown)],
+        Left: [Key(KeyA), Key(ArrowLeft)],
+        Right: [Key(KeyD), Key(ArrowRight)],
+        Run: [Key(ShiftLeft), Key(ShiftRight)],
+        Interact: [Key(KeyE)],
+        Primary: [Mouse(Left)],
+        Secondary: [Mouse(Right)],
+        Pause: [Key(Escape)],
+    },
+)

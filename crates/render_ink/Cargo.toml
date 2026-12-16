@@ -1,0 +1,9 @@
+[package]
+name = "render_ink"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["3d_bevy_render"] }
+serde.workspace = true

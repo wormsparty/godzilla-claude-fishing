@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Ligne de fond</title>
+  <link rel="icon" href="data:,">
+  <style>html { background: #14202b; }</style>
+</head>
+<body>
+  <script type="module">
+    // WebGPU when the browser really has an adapter, WebGL2 otherwise. `?api=webgl2` forces one.
+    const query = new URLSearchParams(location.search);
+    let api = query.get("api");
+    query.delete("api");
+    if (api !== "webgpu" && api !== "webgl2") {
+      const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+      api = adapter ? "webgpu" : "webgl2";
+    }
+    location.replace(`${api}/${query.size ? `?${query}` : ""}`);
+  </script>
+</body>
+</html>
