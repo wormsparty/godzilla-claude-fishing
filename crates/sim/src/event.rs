@@ -1,3 +1,4 @@
+use bevy_math::Vec3;
 use serde::{Deserialize, Serialize};
 
 use crate::{Act, BoatId, PlayerId, Species};
@@ -38,4 +39,11 @@ pub enum SimEvent {
         /// In centimetres.
         length: f32,
     },
+    /// A hand (0, 1) or a foot (2, 3) of the creature hits the ground.
+    FootFell {
+        foot: u8,
+        at: Vec3,
+    },
+    /// The creature cries out; the place is that of its head, more or less.
+    CriedOut(Vec3),
 }

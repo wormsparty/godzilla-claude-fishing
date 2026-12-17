@@ -14,14 +14,14 @@ use sim::{
 };
 
 use crate::{
-    GameState, birds, boat, figure, furniture, ground,
+    GameState, birds, boat, creature, figure, furniture, ground,
     shapes::{self, Shape},
     simulation::{SimulationStart, View},
     tackle, water,
 };
 
 /// Fixed viewpoints for captures: eye and target.
-pub const VIEWS: [(Vec3, Vec3); 9] = [
+pub const VIEWS: [(Vec3, Vec3); 13] = [
     // The pier, the boat, the lighthouse: what the game begins with.
     (Vec3::new(-104.0, 4.2, 103.0), Vec3::new(-66.0, 2.6, 20.0)),
     // The bay from the quay.
@@ -40,6 +40,17 @@ pub const VIEWS: [(Vec3, Vec3); 9] = [
     (Vec3::new(-74.5, 2.6, 68.0), Vec3::new(-81.5, 0.5, 63.5)),
     // The glow, at the beginning of a game.
     (Vec3::new(-60.0, 3.5, 12.0), Vec3::new(-40.0, 0.0, -9.0)),
+    // The creature at its first place, in the third act: from the end of the pier,
+    (Vec3::new(-84.0, 3.6, 56.0), Vec3::new(-8.0, 52.0, -470.0)),
+    // from a boat beyond the breakwater,
+    (Vec3::new(-20.0, 2.2, -290.0), Vec3::new(38.0, 62.0, -470.0)),
+    // from its feet,
+    (Vec3::new(78.0, 3.0, -372.0), Vec3::new(44.0, 70.0, -470.0)),
+    // and from the side, whole.
+    (
+        Vec3::new(330.0, 60.0, -440.0),
+        Vec3::new(40.0, 54.0, -470.0),
+    ),
 ];
 
 /// Where the colour wave starts: far out at sea, where the creature will rise.
@@ -169,6 +180,8 @@ pub struct Paints {
     grass: Handle<InkMaterial>,
     pub glass: Handle<InkMaterial>,
     pub dark: Handle<InkMaterial>,
+    /// The lightest colour, even in the shade.
+    white: Handle<InkMaterial>,
     /// Solid ink.
     pub black: Handle<InkMaterial>,
 }
@@ -188,6 +201,7 @@ fn spawn(
         grass: paint(0.5, 0.75),
         glass: paint(0.36, 0.8),
         dark: paint(0.3, 0.7),
+        white: paint(8.0, 0.0),
         black: paint(0.0, 0.0),
     };
     let bay = &obstacles.0;
@@ -220,6 +234,7 @@ fn spawn(
     }
     water::spawn(&mut stage, &paints);
     birds::spawn(&mut stage, &paints);
+    creature::spawn_foam(&mut stage, &paints.white);
     furniture::spawn(&mut stage, &paints, &bay.comforts);
     for state in &view.current.boats {
         boat::spawn(

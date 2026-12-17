@@ -11,7 +11,7 @@ use std::f64::consts::TAU;
 use crate::{SeaConfig, TICK_RATE};
 
 pub const MAX_WAVES: usize = 6;
-pub const MAX_SHOCKS: usize = 4;
+pub const MAX_SHOCKS: usize = 8;
 /// Half width of the crest of a shock wave, in metres.
 const SHOCK_WIDTH: f32 = 16.0;
 /// Distance at which a shock wave has lost half of its height, in metres.

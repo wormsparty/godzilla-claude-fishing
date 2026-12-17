@@ -32,9 +32,10 @@ enum Loop {
     Reel,
     Drag,
     Creak,
+    Breath,
 }
 
-const LOOPS: [(Loop, &str); 13] = [
+const LOOPS: [(Loop, &str); 14] = [
     (Loop::Guitar, "calm_guitar"),
     (Loop::Piano, "calm_piano"),
     (Loop::Warmth, "calm_warmth"),
@@ -48,9 +49,10 @@ const LOOPS: [(Loop, &str); 13] = [
     (Loop::Reel, "reel"),
     (Loop::Drag, "drag"),
     (Loop::Creak, "creak"),
+    (Loop::Breath, "giant_breath"),
 ];
 
-const SHOTS: [&str; 20] = [
+const SHOTS: [&str; 23] = [
     "radio_tuning",
     "gull_1",
     "gull_2",
@@ -64,6 +66,9 @@ const SHOTS: [&str; 20] = [
     "caught",
     "coffee",
     "page",
+    "giant_step_1",
+    "giant_step_2",
+    "giant_cry",
     "step_wood_1",
     "step_wood_2",
     "step_wood_3",
@@ -75,6 +80,19 @@ const SHOTS: [&str; 20] = [
 
 /// Below this, nothing is heard.
 const SILENCE: f32 = -60.0;
+/// m/s. What is far is seen before it is heard.
+const SPEED_OF_SOUND: f32 = 343.0;
+
+/// A sound on its way to the camera.
+struct Coming {
+    name: &'static str,
+    /// Seconds before it arrives.
+    late: f32,
+    gain: f32,
+    from: Vec3,
+    /// Distance at which it has lost half of its strength.
+    near: f32,
+}
 
 struct Playing {
     name: Loop,
@@ -97,6 +115,7 @@ struct Sounds {
     /// Seconds of the cycle of music and silence.
     music: f32,
     page_open: bool,
+    coming: Vec<Coming>,
 }
 
 pub struct SoundPlugin;
@@ -107,7 +126,7 @@ impl Plugin for SoundPlugin {
             .add_systems(OnEnter(GameState::Playing), load)
             .add_systems(
                 Update,
-                (begin, react, wander, mix)
+                (begin, react, arrive, wander, mix)
                     .chain()
                     .after(CameraSystems)
                     .run_if(in_state(GameState::Playing)),
@@ -127,6 +146,7 @@ fn load(mut commands: Commands, assets: Res<AssetServer>) {
         until_gull: 6.0,
         music: 0.0,
         page_open: false,
+        coming: Vec::new(),
     });
 }
 
@@ -246,6 +266,26 @@ fn react(
             .map_or_else(|| body(id), |at| Vec3::new(at.x, 0.0, at.y))
     };
     for Happened(event) in events.read() {
+        let giant = match event {
+            SimEvent::FootFell { foot, at } => Some(match foot {
+                0 => ("giant_step_1", 1.0, *at, 420.0),
+                1 => ("giant_step_2", 1.0, *at, 420.0),
+                _ => ("giant_step_2", 0.5, *at, 300.0),
+            }),
+            SimEvent::CriedOut(at) => Some(("giant_cry", 1.0, *at, 900.0)),
+            _ => None,
+        };
+        if let Some((name, gain, from, near)) = giant {
+            let late = from.distance(ear.at) / SPEED_OF_SOUND;
+            sounds.coming.push(Coming {
+                name,
+                late,
+                gain,
+                from,
+                near,
+            });
+            continue;
+        }
         let (name, gain, from, near) = match event {
             SimEvent::Cast(id) => ("cast", 0.7, body(id), 14.0),
             SimEvent::FloatLanded(id) => ("plop", 0.7, float(id), 26.0),
@@ -273,6 +313,27 @@ fn react(
     if page.open != sounds.page_open {
         sounds.page_open = page.open;
         sounds.play(&audio, "page", 0.8 * volume, 0.0);
+    }
+}
+
+/// Plays the sounds that have crossed the bay.
+fn arrive(
+    time: Res<Time>,
+    config: Res<Config>,
+    audio: Res<Audio>,
+    camera: Query<&Transform, With<Camera3d>>,
+    mut sounds: ResMut<Sounds>,
+) {
+    let dt = time.delta_secs();
+    let ear = ear(&camera);
+    let volume = config.audio.master * config.audio.effects;
+    for coming in &mut sounds.coming {
+        coming.late -= dt;
+    }
+    while let Some(index) = sounds.coming.iter().position(|sound| sound.late <= 0.0) {
+        let sound = sounds.coming.swap_remove(index);
+        let (heard, pan) = ear.hear(sound.from, sound.near);
+        sounds.play(&audio, sound.name, sound.gain * heard * volume, pan);
     }
 }
 
@@ -450,6 +511,13 @@ fn mix(
                 let pulled = fight.filter(|fight| fight.running && !held);
                 let rate = pulled.map_or(1.0, |fight| 0.7 + 0.7 * fight.tension);
                 (effects * 0.6 * on(pulled.is_some()), f64::from(rate), 0.1)
+            }
+            Loop::Breath => {
+                let heard = view.current.creature.as_ref().map_or(0.0, |creature| {
+                    let head = Vec3::new(creature.position.x, 80.0, creature.position.y);
+                    ear.hear(head, 190.0).0
+                });
+                (ambience * heard, 1.0, 1.0)
             }
             Loop::Creak => {
                 let tension = fight.map_or(0.0, |fight| fight.tension);

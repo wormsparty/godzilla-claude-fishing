@@ -42,7 +42,7 @@ pub struct InkStyle {
     pub halftone_cell: f32,
     /// Where the three haze planes start, in metres.
     pub haze: Vec3,
-    /// Drawings per second of water and clouds.
+    /// Drawings per second of water, clouds and the creature.
     pub drawing_rate: f32,
 }
 
@@ -208,7 +208,7 @@ fn update_composite(
             clock: Vec4::new(
                 boiling,
                 stepped(seconds, style.drawing_rate) * 0.006,
-                0.0,
+                transform.translation().y,
                 0.0,
             ),
         };

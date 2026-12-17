@@ -5,11 +5,12 @@ N'essaye pas de builder la variante WASM, ce sera fait par la CI.
 Jeu 3D en Rust. On pêche tranquillement dans une baie. Puis quelque chose de colossal remonte du fond.
 
 Ce fichier est à la fois la vision, le plan d'implémentation et les consignes pour l'agent qui code.
-**État (2026-12-17) : M0 et M1 terminés, M2 et M3 codés.**
+**État (2026-12-17) : M0 et M1 terminés, M2, M3 et M4 codés.**
 - Palettes validées par l'utilisateur : Calme, Présages, et Danger en variante C (rose clair).
 - M2 : baie, ponton, port, ville, digue, phare, personnage, caméra, barque et vagues en place ; tour de la baie à pied et en barque vérifié par les tests de `sim`.
 - M3 : pêche complète, 8 espèces, carnet, radio, café, banc, musique calme, bruitages, interface. Boucle vérifiée par un pêcheur simulé (`sim/tests/fishing.rs`).
-- **Prochaine étape :** faire essayer M2 et M3 à l'utilisateur (marche, barque, caméra, pêche, **et surtout le son, que l'agent ne peut pas écouter**), vérifier la version web construite par la CI, puis M4 (monstre).
+- M4 : monstre généré par `tools/forge`, marche, cri, attente, sons. Visible avec `--act 3` (web : `?act=3`). Version web de M3 publiée par la CI et vérifiée (WebGL2 et WebGPU, 60 images/s).
+- **Prochaine étape :** faire valider le monstre par l'utilisateur (silhouette, échelle depuis le ponton, **et les sons, que l'agent ne peut pas écouter**), vérifier M4 dans la version web construite par la CI, puis M5 (bascule).
 - Dépôt git local, branche `main`. Ne committer que sur demande.
 
 ---
@@ -234,6 +235,9 @@ cargo run -p sim --example outing -- captures/outing.ron          # replay : pon
 cargo run -p sim --example fishing -- captures/fishing.ron 3 4    # replay : banc, radio, café, pêche (minutes, graine, `boat`)
 cargo run -p game -- --replay captures/fishing.ron --from 4000 --shot out.png --shot-tick 4100   # capture sans relire tout le replay
 cargo run --release -p music                        # recompose assets/audio (demande ffmpeg)
+cargo run --release -p forge -- captures/forge.png  # refait assets/models, avec une planche de silhouettes
+cargo run -p game -- --act 3 --view 10 --shot-tick 480 --shot out.png   # le monstre crie (vues 9 à 12)
+WGPU_SETTINGS_PRIO=webgl2 cargo run -p game -- ...  # rendu natif avec les limites de WebGL2
 tools/web_check/run.sh dist/web "?view=3" captures/web.png 8     # essai dans Firefox sans fenêtre
 web/build.sh                                        # version web finale, WebGPU + WebGL2, dans dist/web
 ```
@@ -307,3 +311,15 @@ Après le premier essai de l'utilisateur (2026-12-17) :
 - **Prise en main du combat :** 3 s sans risque après le ferrage, puis 1,6 s d'alerte « Relâcher ! » avant la casse ; les 3 premiers poissons tirent moins fort (`ease`). Garder le bouton enfoncé casse encore environ une fois sur deux ensuite.
 - La canne au repos est tenue en main, sur l'épaule. Les tours du fond ont des fondations jusque sous la pente.
 - **Bouger l'appât (clic droit) est utile, pas obligatoire :** ça mord de toute façon, plus vite si on l'anime (`tug_gain`). Le rappel revient à chaque attente dès que l'appât reste immobile.
+
+Prises pendant M4 (2026-12-17) :
+- **Le monstre vit dans `sim/src/creature.rs`** : corps, quatre appuis qui ne glissent pas, humeur (attente, cri, marche). Les membres sont posés par le jeu (`game/src/creature.rs`), os par os, par IK. En attendant le metteur en scène de M6, il fait une ronde derrière la digue.
+- **Il n'existe qu'à partir de l'acte 3**, en commençant la partie à cet acte. L'émergence et le passage depuis l'acte 1 sont pour M5.
+- **Modèle chargé avant le début de la partie**, pour que rien ne coupe l'enchaînement de M5.
+- **Chair en champs de distance, basalte, bois, dents et épave en polygones** : les arêtes franches donnent les traits. Un modèle d'artiste doit garder les noms d'os de `forge/src/rig.rs`, les noms de matériaux (`hide`, `basalt`, `horn`, `glow`, `wreck`), des os sans rotation au repos, et l'attribut `_FLOW`.
+- **Il échappe à la brume** (`InkMaterial::looming`) : chair noire, arêtes claires, et seuls ses pieds s'effacent au loin. Avec la brume normale, il prenait la couleur des nuages. `shine` fait briller une surface par elle-même.
+- **Seules les mains lèvent des vagues** ; la mer en retient 8 (`MAX_SHOCKS`) au lieu de 4, pour qu'aucune ne disparaisse à vue.
+- **Sons lointains en retard** (343 m/s) : pas et cri seulement, dans `audio.rs`. La secousse de la caméra arrive avant le son du pas.
+- **Les replays antérieurs à M4 ne se lisent plus** (configuration et état changés).
+
+Mesures de M4 : 2,5 à 4 ms par image en 1440p sur la RTX 4060 Ti ; modèle de 3,1 Mo (2 Mo compressé), 99 000 triangles, 50 os ; image identique au pixel près avec les limites de WebGL2. Version web de M4 non construite ni essayée.

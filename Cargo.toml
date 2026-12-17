@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/music"]
+members = ["crates/*", "tools/forge", "tools/music"]
 # The tools are only built on request, never with the web version.
 default-members = ["crates/*"]
 

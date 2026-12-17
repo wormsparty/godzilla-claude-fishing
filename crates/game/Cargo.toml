@@ -20,6 +20,7 @@ bevy = { workspace = true, features = [
     "std",
     "bevy_winit",
     "3d_bevy_render",
+    "bevy_gltf",
     "bevy_text",
     "bevy_ui",
     "bevy_ui_render",

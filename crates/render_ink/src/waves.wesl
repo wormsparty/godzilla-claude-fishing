@@ -2,13 +2,13 @@
 // a test of the `game` crate compares them. Plain WGSL without imports, so that the test can run it.
 
 const MAX_WAVES: i32 = 6;
-const MAX_SHOCKS: i32 = 4;
+const MAX_SHOCKS: i32 = 8;
 
 struct Sea {
     // Direction times wave number, amplitude, phase.
     waves: array<vec4<f32>, 6>,
     // Origin, radius, height.
-    shocks: array<vec4<f32>, 4>,
+    shocks: array<vec4<f32>, 8>,
     // Mean level, choppiness, half width of shock waves, clock of the drawing.
     shape: vec4<f32>,
     // Outer z, inner z, share of the waves kept inside.

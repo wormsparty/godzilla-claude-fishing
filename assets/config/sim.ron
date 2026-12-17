@@ -63,4 +63,17 @@
             (species: Scabbard, weight: 2.0, length: (80.0, 160.0), strength: 0.90, stamina: 18.0, depth: (5.0, 40.0), calm: 2.0, after: 3),
         ],
     ),
+    // Speeds in m/s and rad/s, heights in metres, durations in seconds.
+    creature: (
+        speed: 4.2,
+        turn_speed: 0.06,
+        step_seconds: 2.1,
+        step_every: 2.3,
+        // Hands, feet.
+        lift: (26.0, 15.0),
+        wave: 2.6,
+        wave_speed: 22.0,
+        rest: (9.0, 16.0),
+        cry_seconds: 8.0,
+    ),
 )

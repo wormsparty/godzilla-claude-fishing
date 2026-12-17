@@ -5,13 +5,15 @@ import bevy_pbr::render::{
     shadows::fetch_directional_shadow,
     view_transformations::{position_world_to_clip, position_world_to_view},
 };
-import render_ink::packing::{ID_COUNT, Surface, pack};
+@if(SKINNED)
+import bevy_pbr::render::skinning::{skin_model, skin_normals};
+import render_ink::packing::{ID_COUNT, LOOMING, Surface, pack};
 
 // Side of the stroke texture on screen, in texels (one texel is about one pixel).
 const STROKE_TILE: f32 = 256.0;
 
 struct InkMaterial {
-    // x: brightness, y: hatch amount
+    // x: brightness, y: hatch amount, z: own light, 0 for none, w: 1 for what looms
     params: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: InkMaterial;
@@ -24,6 +26,10 @@ struct Vertex {
     @location(1) normal: vec3<f32>,
     @if(INK_FLOW)
     @location(8) flow: vec2<f32>,
+    @if(SKINNED)
+    @location(9) joints: vec4<u32>,
+    @if(SKINNED)
+    @location(10) weights: vec4<f32>,
 }
 
 struct Varyings {
@@ -39,6 +45,9 @@ struct Varyings {
 
 @vertex
 fn vertex(vertex: Vertex) -> Varyings {
+    @if(SKINNED)
+    let world_from_local = skin_model(vertex.joints, vertex.weights, vertex.instance_index);
+    @if(!SKINNED)
     let world_from_local = get_world_from_local(vertex.instance_index);
     // Hatching is anchored to the object, in metres.
     let scale = vec3(
@@ -49,7 +58,12 @@ fn vertex(vertex: Vertex) -> Varyings {
     var out: Varyings;
     out.world_position = mesh_position_local_to_world(world_from_local, vec4(vertex.position, 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);
-    out.world_normal = mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
+    @if(SKINNED) {
+        out.world_normal = skin_normals(world_from_local, vertex.normal);
+    }
+    @if(!SKINNED) {
+        out.world_normal = mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
+    }
     out.local_position = vertex.position * scale;
     out.local_normal = vertex.normal;
     out.tag = get_tag(vertex.instance_index);
@@ -119,7 +133,14 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
     let sky = normal.y * 0.5 + 0.5;
     surface.light = saturate(material.params.x * (0.10 + 0.24 * sky + 0.80 * sqrt(sun) * step(0.02, sun)));
     surface.ink = hatch(in, surface.light, metres_per_pixel) * material.params.y;
+    if material.params.z > 0.0 {
+        surface.light = 2.0 + material.params.z;
+        surface.ink = 0.0;
+    }
     surface.id = f32(1u + (in.tag * 37u) % ID_COUNT);
+    if material.params.w > 0.0 {
+        surface.id = LOOMING;
+    }
     surface.depth = depth;
     surface.normal = normal;
     return pack(surface);

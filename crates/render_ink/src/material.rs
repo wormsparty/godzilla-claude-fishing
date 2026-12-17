@@ -33,6 +33,17 @@ impl InkMaterial {
             strokes,
         }
     }
+
+    /// Makes the surface dark through the haze, which only hides its foot.
+    pub fn looming(mut self) -> Self {
+        self.params.w = 1.0;
+        self
+    }
+
+    /// Makes the surface shine by itself, from 0 (not at all) to 1 (the lightest colour).
+    pub fn shine(&mut self, strength: f32) {
+        self.params.z = strength.clamp(0.0, 1.0);
+    }
 }
 
 impl Material for InkMaterial {
@@ -65,6 +76,13 @@ impl Material for InkMaterial {
                 fragment.shader_defs.push("INK_FLOW".into());
             }
         }
+        // The pipeline of Bevy does the rest for skinned meshes: joints and shader definition.
+        if layout.0.contains(Mesh::ATTRIBUTE_JOINT_INDEX)
+            && layout.0.contains(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+        {
+            attributes.push(Mesh::ATTRIBUTE_JOINT_INDEX.at_shader_location(9));
+            attributes.push(Mesh::ATTRIBUTE_JOINT_WEIGHT.at_shader_location(10));
+        }
         descriptor.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
         Ok(())
     }
@@ -76,7 +94,7 @@ pub struct SeaUniform {
     /// Direction times wave number, amplitude, phase.
     pub waves: [Vec4; 6],
     /// Origin, radius, height.
-    pub shocks: [Vec4; 4],
+    pub shocks: [Vec4; 8],
     /// Mean level, choppiness, half width of shock waves. `w` is [`InkStyle::drawing_clock`](crate::InkStyle::drawing_clock).
     pub shape: Vec4,
     /// Outer z, inner z, share of the waves kept inside. `w`: 0 for a sea without dark strokes, 1 with.

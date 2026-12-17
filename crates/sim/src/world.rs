@@ -3,9 +3,10 @@ use bevy_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Aboard, Act, ActState, Bay, BoatId, Catch, Offer, PlayerCommand, PlayerId, Rod, SeaState,
-    Shoal, SimConfig, SimEvent, SimRng,
+    Aboard, Act, ActState, Bay, BoatId, Catch, Creature, Offer, PlayerCommand, PlayerId, Rod,
+    SeaState, Shoal, SimConfig, SimEvent, SimRng,
     boat::{self, Boat},
+    creature,
     fishing::{self, Angler, Notebook, Shoals},
     player::{self, Body, Commands, Player, Radio},
 };
@@ -71,6 +72,7 @@ pub struct Snapshot {
     pub notebook: Vec<Catch>,
     /// Station of the radio on the pier; 0 is silence.
     pub radio: u8,
+    pub creature: Option<Creature>,
 }
 
 /// The simulation, in its own ECS world so that presentation code cannot write to it.
@@ -116,6 +118,9 @@ impl Sim {
             ));
         }
 
+        if setup.act >= Act::Emergence {
+            world.insert_resource(Creature::new(&bay, 0));
+        }
         world.insert_resource(bay);
 
         let mut schedule = Schedule::default();
@@ -125,6 +130,7 @@ impl Sim {
                 forget_shocks,
                 player::interact,
                 player::walk,
+                creature::live,
                 boat::sail,
                 player::ride,
                 fishing::swim,
@@ -203,6 +209,7 @@ impl Sim {
             shoals: self.world.resource::<Shoals>().0.clone(),
             notebook: self.world.resource::<Notebook>().0.clone(),
             radio: self.world.resource::<Radio>().0,
+            creature: self.world.get_resource::<Creature>().cloned(),
         }
     }
 }

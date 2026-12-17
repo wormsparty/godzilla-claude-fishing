@@ -8,6 +8,7 @@ pub mod bay;
 mod boat;
 mod command;
 mod config;
+mod creature;
 mod event;
 mod fishing;
 mod player;
@@ -23,6 +24,7 @@ pub use command::{Buttons, PlayerCommand, PlayerId};
 pub use config::{
     BoatConfig, FishingConfig, PlayerConfig, SeaConfig, SimConfig, SpeciesConfig, WaveConfig,
 };
+pub use creature::{Creature, CreatureConfig, Foot, Mood, STANCE};
 pub use event::SimEvent;
 pub use fishing::{Catch, Fight, Lure, Rod, Shoal, Species, aim, glow};
 pub use player::{Aboard, Offer, STATIONS};

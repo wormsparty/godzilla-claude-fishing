@@ -5,6 +5,7 @@ mod birds;
 mod boat;
 mod camera;
 mod config;
+mod creature;
 mod figure;
 mod fish;
 mod furniture;
@@ -20,7 +21,9 @@ mod tackle;
 mod ui;
 mod water;
 
-use bevy::{prelude::*, render::RenderPlugin, window::ExitCondition, winit::WinitPlugin};
+use bevy::{
+    gltf::GltfPlugin, prelude::*, render::RenderPlugin, window::ExitCondition, winit::WinitPlugin,
+};
 use options::Options;
 
 #[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -68,6 +71,7 @@ fn main() -> AppExit {
             meta_check: bevy::asset::AssetMetaCheck::Never,
             ..default()
         })
+        .set(GltfPlugin::default().add_custom_vertex_attribute("FLOW", render_ink::ATTRIBUTE_FLOW))
         .set(RenderPlugin {
             synchronous_pipeline_compilation: capture,
             ..default()
@@ -88,6 +92,7 @@ fn main() -> AppExit {
             mood::MoodPlugin,
             scene::ScenePlugin,
             camera::CameraPlugin,
+            creature::CreaturePlugin,
             ui::UiPlugin,
         ));
     if let Some(replay) = playback {

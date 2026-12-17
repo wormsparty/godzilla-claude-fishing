@@ -10,7 +10,7 @@ use render_ink::{InkStyle, Palette};
 use serde::{Deserialize, de::DeserializeOwned};
 use sim::{Offer, SimConfig, Species};
 
-use crate::GameState;
+use crate::{GameState, creature::Model};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaletteName {
@@ -289,8 +289,10 @@ impl Plugin for ConfigPlugin {
         register::<UiFile>(app);
         register::<AudioFile>(app);
         register::<TextFile>(app);
-        app.add_systems(Startup, load)
-            .add_systems(PreUpdate, refresh);
+        app.add_systems(Startup, load).add_systems(
+            PreUpdate,
+            (refresh, begin.run_if(in_state(GameState::Loading))).chain(),
+        );
     }
 }
 
@@ -320,8 +322,6 @@ fn refresh(
     ui: Res<Assets<Ron<UiFile>>>,
     audio: Res<Assets<Ron<AudioFile>>>,
     texts: Res<Assets<Ron<TextFile>>>,
-    state: Res<State<GameState>>,
-    mut next: ResMut<NextState<GameState>>,
 ) {
     if !(sim.is_changed()
         || ink.is_changed()
@@ -351,7 +351,16 @@ fn refresh(
         audio: audio.0.0.clone(),
         texts: texts.0.0.clone(),
     });
-    if *state.get() == GameState::Loading {
+}
+
+/// The game starts once everything it needs is there.
+fn begin(
+    config: Option<Res<Config>>,
+    model: Option<Res<Model>>,
+    assets: Res<AssetServer>,
+    mut next: ResMut<NextState<GameState>>,
+) {
+    if config.is_some() && model.is_some_and(|model| model.is_ready(&assets)) {
         next.set(GameState::Playing);
     }
 }

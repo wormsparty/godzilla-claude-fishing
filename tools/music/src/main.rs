@@ -4,6 +4,7 @@
 //! cargo run --release -p music -- calm sea     # only files whose name contains these words
 
 mod calm;
+mod creature;
 mod effects;
 mod radio;
 mod sound;
@@ -16,7 +17,7 @@ use sound::Stereo;
 /// A file name, its Vorbis quality, and how to make it.
 type Piece = (&'static str, f32, fn() -> Stereo);
 
-const PIECES: [Piece; 33] = [
+const PIECES: [Piece; 37] = [
     ("calm_guitar", 3.0, calm::guitar),
     ("calm_piano", 3.0, calm::piano),
     ("calm_warmth", 2.0, calm::warmth),
@@ -43,6 +44,10 @@ const PIECES: [Piece; 33] = [
     ("caught", 3.0, effects::caught),
     ("coffee", 2.0, effects::coffee),
     ("page", 2.0, effects::page),
+    ("giant_step_1", 2.0, || creature::step(3)),
+    ("giant_step_2", 2.0, || creature::step(8)),
+    ("giant_cry", 4.0, creature::cry),
+    ("giant_breath", 1.0, creature::breath),
     ("step_wood_1", 1.0, || effects::step(true, 1)),
     ("step_wood_2", 1.0, || effects::step(true, 2)),
     ("step_wood_3", 1.0, || effects::step(true, 3)),

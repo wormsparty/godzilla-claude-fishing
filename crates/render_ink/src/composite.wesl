@@ -1,7 +1,7 @@
 // Turns the packed 3D pass into the final drawing: palette, halftone, outlines, haze and sky.
 // The only colours written are those of the two palettes, blended over a pixel to soften edges.
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
-import render_ink::packing::{Surface, hash, noise, unpack};
+import render_ink::packing::{LOOMING, Surface, hash, noise, unpack};
 
 const INK: i32 = 0;
 const SHADOW: i32 = 1;
@@ -24,7 +24,7 @@ struct InkComposite {
     haze: vec4<f32>,
     // x: outline radius (px), y: line wobble (px), z: halftone cell (px), w: pixels per 1080th of height
     style: vec4<f32>,
-    // x: line boiling step, y: clouds clock
+    // x: line boiling step, y: clouds clock, z: height of the eye
     clock: vec4<f32>,
 }
 
@@ -149,6 +149,8 @@ fn haze_level(distance: f32, pixel: vec2<f32>) -> i32 {
 
 struct Lines {
     ink: f32,
+    // 1 for a silhouette, 0 for a crease.
+    edge: f32,
     distance: f32,
 }
 
@@ -184,6 +186,7 @@ fn outlines(pixel: vec2<f32>, here: Surface) -> Lines {
         }
         nearest = max(nearest, top);
     }
+    let edge = found;
     if found == 0.0 && here.id > 0.0 {
         for (var i = 0; i < 2; i++) {
             let a = unpack(load(pixel + axes[i] * inner));
@@ -198,7 +201,7 @@ fn outlines(pixel: vec2<f32>, here: Surface) -> Lines {
             }
         }
     }
-    return Lines(found, select(1e6, 1.0 / max(nearest, 1e-6), nearest > 0.0));
+    return Lines(found, edge, select(1e6, 1.0 / max(nearest, 1e-6), nearest > 0.0));
 }
 
 @fragment
@@ -229,6 +232,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let here = unpack(load(pixel));
     let lines = outlines(pixel, here);
 
+    let looming = here.id == LOOMING;
     var color = LIGHT;
     var drawn = 0.0;
     var drawn_color = INK;
@@ -239,7 +243,10 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     } else {
         color = tone(here.light, pixel);
         drawn = smoothstep(0.3, 0.7, here.ink);
-        let level = haze_level(here.depth, pixel);
+        var level = haze_level(here.depth, pixel);
+        if looming {
+            level = 0;
+        }
         if level >= 1 {
             drawn_color = SHADOW;
             color = max(color, SHADOW);
@@ -253,9 +260,28 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
     }
     let line_level = haze_level(lines.distance, pixel);
-    if lines.ink > 0.0 && line_level < 3 {
+    let shines = here.id > 0.0 && here.light > 1.5;
+    if shines {
+        color = select(MAIN, LIGHT, dots(pixel) > 3.0 - here.light);
+        drawn = 0.0;
+    }
+    if !shines && lines.ink > 0.0 && line_level < 3 {
         drawn = 1.0;
-        drawn_color = select(INK, SHADOW, line_level >= 2);
+        drawn_color = select(INK, SHADOW, line_level >= 2 && !looming);
+        if looming && lines.edge == 0.0 && color == INK {
+            // White lines of a black drawing.
+            drawn_color = SHADOW;
+        }
+    }
+    if looming && here.depth > ink.haze.y {
+        // Mist on the sea, at its feet.
+        let offset = ink.forward.xyz + ink.right.xyz * ndc.x + ink.up.xyz * ndc.y;
+        let height = ink.clock.z + offset.y * here.depth;
+        let mist = saturate((here.depth - ink.haze.y) / 120.0) * (1.0 - height / 30.0);
+        if dots(pixel) < mist * 1.15 {
+            color = MAIN;
+            drawn = 0.0;
+        }
     }
     if crest == 1 {
         color = LIGHT;

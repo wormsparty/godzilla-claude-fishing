@@ -1,11 +1,13 @@
 // The 3D pass does not write colours: it writes what the composite pass needs to draw.
-//   r: light, 0 (no light) to 1
-//   g: object id (1 to ID_COUNT, 0 for the sky) + hatch ink coverage in the fraction
+//   r: light, 0 (no light) to 1; 2 to 3 for what shines by itself, whatever the haze
+//   g: object id (1 to ID_COUNT, then LOOMING, 0 for the sky) + hatch ink coverage in the fraction
 //   b: distance along the view axis, in metres
 //   a: normal, octahedral, 45 x 45 steps
 // Every value fits the 11 significant bits of a half float.
 
 const ID_COUNT: u32 = 62u;
+// What looms: black through the haze, which only hides its feet.
+const LOOMING: f32 = 63.0;
 const NORMAL_STEPS: f32 = 45.0;
 const COVERAGE_MAX: f32 = 0.9;
 

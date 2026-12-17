@@ -4,6 +4,7 @@ use sim::Rod;
 
 use crate::{
     GameState,
+    creature::Tremor,
     input::LocalPlayer,
     options::Options,
     scene::{self, Obstacles, VIEWS},
@@ -79,6 +80,7 @@ fn place(
     view: Res<View>,
     local: Res<LocalPlayer>,
     obstacles: Res<Obstacles>,
+    tremor: Res<Tremor>,
     mut smooth: Local<Smooth>,
     mut camera: Query<(&mut Transform, &mut Projection), With<InkComposite>>,
 ) {
@@ -150,7 +152,16 @@ fn place(
         .terrain(eye.xz())
         .max(view.sea(fraction).height(eye.xz()));
     eye.y = eye.y.max(floor + MARGIN);
-    *transform = Transform::from_translation(eye).with_rotation(rotation);
+    // The ground trembles under a step of the creature; aboard, the water softens it.
+    let t = time.elapsed_secs();
+    let shake = tremor.level * if aboard { 0.4 } else { 1.0 };
+    let shaken = Quat::from_euler(
+        EulerRot::YXZ,
+        shake * 0.5 * (t * 41.0).sin(),
+        shake * (t * 53.0).sin(),
+        shake * 0.4 * (t * 37.0).sin(),
+    );
+    *transform = Transform::from_translation(eye).with_rotation(rotation * shaken);
 
     // Looking at the float brings it closer, as attention does.
     let attention = player.rod.float().map_or(0.0, |at| {
