@@ -23,6 +23,7 @@ mod shapes;
 mod shot;
 mod simulation;
 mod tackle;
+mod touch;
 mod ui;
 mod water;
 mod winch;
@@ -108,7 +109,7 @@ fn main() -> AppExit {
         .add_plugins((
             render_ink::InkPlugin,
             config::ConfigPlugin,
-            input::InputPlugin,
+            (input::InputPlugin, touch::TouchPlugin),
             simulation::SimulationPlugin,
             mood::MoodPlugin,
             scene::ScenePlugin,

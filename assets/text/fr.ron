@@ -3,6 +3,16 @@
     mouse_left: "Clic gauche",
     mouse_right: "Clic droit",
     mouse_other: "Souris",
+    // On a touch screen: names of the buttons, short, and what replaces the words about the mouse.
+    touch: (
+        primary: "Ligne",
+        secondary: "Appât",
+        interact: "Agir",
+        notebook: "Carnet",
+        pause: "Pause",
+        lean: "Glisser le doigt : opposer la canne à la fuite du poisson",
+        resume: "Toucher pour reprendre",
+    ),
     offers: (
         board: "Monter en barque",
         land: "Débarquer",

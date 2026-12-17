@@ -81,6 +81,36 @@ pub struct Controls {
     /// Share of the distance for each notch of the wheel, closest and furthest view.
     pub zoom: (f32, f32, f32),
     pub bindings: BTreeMap<Action, Vec<Binding>>,
+    pub touch: TouchConfig,
+}
+
+/// Touch screens. Lengths are shares of the height of the image.
+#[derive(Clone, Debug, Deserialize)]
+pub struct TouchConfig {
+    /// Radians for a finger that crosses the height of the image.
+    pub look: f32,
+    /// Share of the width, from the left, where a finger walks instead of looking.
+    pub walk_side: f32,
+    /// Radius of the stick.
+    pub stick: f32,
+    /// Shares of that radius under which nothing moves, and beyond which one runs.
+    pub dead: f32,
+    pub run: f32,
+    /// Size of a button under the finger, relative to the one drawn.
+    pub reach: f32,
+    /// Height of the names of the buttons.
+    pub text: f32,
+    pub buttons: BTreeMap<Action, Corner>,
+}
+
+/// A round button, placed from a corner of the image to its centre.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Corner {
+    pub right: bool,
+    pub bottom: bool,
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -90,6 +120,10 @@ pub struct UiConfig {
     /// Reminders of the controls, until each has been used.
     pub hints: bool,
     pub scale: f32,
+    /// The same on a touch screen, which is small.
+    pub touch_scale: f32,
+    /// Most that the widest panels can take.
+    pub widest_scale: f32,
 }
 
 /// Volumes, 0 to 1.
@@ -111,6 +145,7 @@ pub struct Texts {
     pub mouse_left: String,
     pub mouse_right: String,
     pub mouse_other: String,
+    pub touch: TouchTexts,
     pub offers: OfferTexts,
     pub hints: HintTexts,
     pub lost: LostTexts,
@@ -125,6 +160,33 @@ pub struct Texts {
     pub species: BTreeMap<Species, SpeciesText>,
     pub title: String,
     pub credits: Vec<String>,
+}
+
+/// What replaces the words about keyboard and mouse on a touch screen.
+#[derive(Clone, Debug, Deserialize)]
+pub struct TouchTexts {
+    primary: String,
+    secondary: String,
+    interact: String,
+    notebook: String,
+    pause: String,
+    pub lean: String,
+    pub resume: String,
+}
+
+impl TouchTexts {
+    /// Name written on a button.
+    pub fn name(&self, action: Action) -> &str {
+        match action {
+            Action::Primary => &self.primary,
+            Action::Secondary => &self.secondary,
+            Action::Interact => &self.interact,
+            Action::Notebook => &self.notebook,
+            Action::Pause => &self.pause,
+            // Without a button.
+            _ => "",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -282,6 +344,23 @@ pub struct Config {
 }
 
 impl Config {
+    /// The files of the repository, for tests.
+    #[cfg(test)]
+    pub fn shipped() -> Self {
+        fn read<T: DeserializeOwned>(name: &str) -> T {
+            let path = format!("{}/../../assets/{name}", env!("CARGO_MANIFEST_DIR"));
+            ron::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+        }
+        Self {
+            sim: read("config/sim.ron"),
+            ink: read("config/ink.ron"),
+            controls: read("config/controls.ron"),
+            ui: read("config/ui.ron"),
+            audio: read("config/audio.ron"),
+            texts: read("text/fr.ron"),
+        }
+    }
+
     pub fn bindings(&self, action: Action) -> impl Iterator<Item = &Binding> {
         self.controls.bindings.get(&action).into_iter().flatten()
     }
@@ -298,8 +377,11 @@ impl Config {
         })
     }
 
-    /// What to press, as written on the keyboard or in the language of the game.
-    pub fn label(&self, action: Action) -> String {
+    /// What to press, as written on the keyboard, on the screen or in the language of the game.
+    pub fn label(&self, action: Action, touch: bool) -> String {
+        if touch {
+            return self.texts.touch.name(action).to_owned();
+        }
         self.bindings(action)
             .next()
             .map(|binding| self.texts.binding(*binding))

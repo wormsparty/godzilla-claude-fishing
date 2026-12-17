@@ -26,6 +26,7 @@ bevy = { workspace = true, features = [
     "bevy_ui_render",
     "keyboard",
     "mouse",
+    "touch",
     "serialize",
     "png",
 ] }

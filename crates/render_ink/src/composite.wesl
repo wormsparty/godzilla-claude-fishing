@@ -24,8 +24,10 @@ struct InkComposite {
     haze: vec4<f32>,
     // x: outline radius (px), y: line wobble (px), z: halftone cell (px), w: pixels per 1080th of height
     style: vec4<f32>,
-    // x: line boiling step, y: clouds clock, z: height of the eye
+    // x: line boiling step, y: clouds clock
     clock: vec4<f32>,
+    // xyz: place of the eye, in metres
+    eye: vec4<f32>,
 }
 
 @group(0) @binding(0) var surfaces: texture_2d<f32>;
@@ -145,9 +147,14 @@ fn sky(ray: vec3<f32>, pixel: vec2<f32>, weather: vec2<f32>) -> Sky {
     return Sky(vec2(select(fair, SHADOW, outline), 0), storm);
 }
 
-fn haze_level(distance: f32, pixel: vec2<f32>) -> i32 {
-    let ragged = distance * (0.94 + 0.12 * noise(pixel * vec2(0.006, 0.05) / ink.style.w));
-    return i32(ragged > ink.haze.x) + i32(ragged > ink.haze.y) + i32(ragged > ink.haze.z);
+// How many haze planes are passed at this distance from the eye. It is the true distance, not the depth:
+// turning the camera changes nothing. `grain`, 0 to 1, spreads the passage over small marks: with large
+// patches, the image looked as if seen through a dirty windscreen.
+fn haze_level(distance: f32, grain: f32) -> i32 {
+    let spread = distance * (0.85 + 0.30 * grain);
+    // The first plane only turns ink into shadow: it begins early and takes its time.
+    let first = distance * (0.60 + 0.80 * grain);
+    return max(i32(first > ink.haze.x), 2 * i32(spread > ink.haze.y)) + i32(spread > ink.haze.z);
 }
 
 struct Lines {
@@ -157,16 +164,43 @@ struct Lines {
     distance: f32,
 }
 
-// Joints of a flat surface (planks, slabs) so close to each other that they would fill it with ink.
-fn crowded(pixel: vec2<f32>, reach: vec2<f32>, a: Surface, b: Surface) -> bool {
-    let after = unpack(load(pixel + reach * 3.5));
-    let before = unpack(load(pixel - reach * 3.5));
-    return (after.id != a.id && dot(after.normal, a.normal) > 0.95)
-        || (before.id != b.id && dot(before.normal, b.normal) > 0.95);
+fn noise_in_space(p: vec3<f32>) -> f32 {
+    let layer = floor(p.z);
+    let f = p.z - layer;
+    let shift = vec2(37.0, 17.0);
+    return mix(noise(p.xy + layer * shift), noise(p.xy + (layer + 1.0) * shift), f * f * (3.0 - 2.0 * f));
+}
+
+// Where the pen lifts, 0 to 1. Anchored to the scene, and about the same size on screen at any distance.
+fn lifts(reach: vec3<f32>, depth: f32) -> f32 {
+    let p = ink.eye.xyz + reach;
+    let level = log2(17.0 * 2.0 * depth * length(ink.up.xyz) / 1080.0);
+    let size = exp2(floor(level));
+    let coarser = smoothstep(0.35, 0.65, fract(level));
+    return mix(noise_in_space(p / size), noise_in_space(p / (size * 2.0)), coarser);
+}
+
+// Joints of a flat surface (planks, slabs) that are too close to each other would fill it with ink: the
+// closer they are, the more the pen lifts, until nothing is left. 0.16 for a joint on its own.
+fn crowding(pixel: vec2<f32>, axis: vec2<f32>, a: Surface, b: Surface) -> f32 {
+    let gaps = array<vec2<f32>, 5>(
+        vec2(3.0, 1.0), vec2(4.2, 0.68), vec2(5.6, 0.54), vec2(7.5, 0.42), vec2(10.0, 0.29),
+    );
+    for (var i = 0; i < 5; i++) {
+        let reach = axis * gaps[i].x * ink.style.w;
+        let after = unpack(load(pixel + reach));
+        let before = unpack(load(pixel - reach));
+        if (after.id != a.id && dot(after.normal, a.normal) > 0.95)
+            || (before.id != b.id && dot(before.normal, b.normal) > 0.95) {
+            return gaps[i].y;
+        }
+    }
+    return 0.16;
 }
 
 // Outlines: thick where the depth jumps, thin on creases and contacts.
-fn outlines(pixel: vec2<f32>, here: Surface) -> Lines {
+// `offset`: one metre along the view axis, towards this pixel.
+fn outlines(pixel: vec2<f32>, offset: vec3<f32>, here: Surface) -> Lines {
     let pressure = 0.55 + 0.9 * noise(pixel / (46.0 * ink.style.w) + ink.clock.x * 3.7);
     let outer = max(ink.style.x * pressure, 1.0);
     let inner = max(ink.style.x * 0.42 * pressure, 0.75);
@@ -198,9 +232,12 @@ fn outlines(pixel: vec2<f32>, here: Surface) -> Lines {
                 continue;
             }
             let crease = dot(a.normal, b.normal) < 0.80;
-            if crease || (a.id != b.id && !crowded(pixel, axes[i] * inner, a, b)) {
-                // The pen lifts now and then.
-                found = step(0.16, noise(pixel / (17.0 * ink.style.w) + 40.0));
+            if crease || a.id != b.id {
+                var lifted = 0.16;
+                if !crease {
+                    lifted = crowding(pixel, axes[i], a, b);
+                }
+                found = max(found, step(lifted, lifts(offset * here.depth, here.depth)));
             }
         }
     }
@@ -218,7 +255,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     pixel += (vec2(noise(boil), noise(boil + 57.0)) - 0.5) * 2.0 * ink.style.y;
 
     let ndc = vec2(pixel.x / size.x * 2.0 - 1.0, 1.0 - pixel.y / size.y * 2.0);
-    let ray = normalize(ink.forward.xyz + ink.right.xyz * ndc.x + ink.up.xyz * ndc.y);
+    // One metre along the view axis.
+    let offset = ink.forward.xyz + ink.right.xyz * ndc.x + ink.up.xyz * ndc.y;
+    let ray = normalize(offset);
 
     // Colour wave: an angular front around the direction of its origin.
     var after = false;
@@ -233,7 +272,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let weather = select(ink.weather.xy, ink.weather.zw, after);
 
     let here = unpack(load(pixel));
-    let lines = outlines(pixel, here);
+    let lines = outlines(pixel, offset, here);
 
     let looming = here.id == LOOMING;
     var color = LIGHT;
@@ -251,7 +290,12 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     } else {
         color = tone(here.light, pixel);
         drawn = smoothstep(0.3, 0.7, here.ink);
-        var level = haze_level(here.depth, pixel);
+        let far = length(offset) * here.depth;
+        // Strokes turn pale one by one, flat tones through the halftone.
+        var level = haze_level(far, dots(pixel));
+        if level < 2 {
+            level = min(haze_level(far, lifts(offset * here.depth, here.depth)), 1);
+        }
         if looming {
             level = 0;
         }
@@ -267,7 +311,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             color = MAIN;
         }
     }
-    let line_level = haze_level(lines.distance, pixel);
+    let line_level = haze_level(length(offset) * lines.distance, lifts(offset * lines.distance, lines.distance));
     let shines = here.id > 0.0 && here.light > 1.5;
     if shines {
         color = select(MAIN, LIGHT, dots(pixel) > 3.0 - here.light);
@@ -284,8 +328,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     if looming && here.depth > ink.haze.y {
         // Mist on the sea, at its feet.
-        let offset = ink.forward.xyz + ink.right.xyz * ndc.x + ink.up.xyz * ndc.y;
-        let height = ink.clock.z + offset.y * here.depth;
+        let height = ink.eye.y + offset.y * here.depth;
         let mist = saturate((here.depth - ink.haze.y) / 120.0) * (1.0 - height / 30.0);
         if dots(pixel) < mist * 1.15 {
             color = MAIN;

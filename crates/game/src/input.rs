@@ -26,6 +26,10 @@ pub struct LocalPlayer {
 #[derive(Resource, Debug)]
 pub struct Zoom(pub f32);
 
+/// The command of the local player is read from the keyboard and the mouse in this set.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InputRead;
+
 pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
@@ -37,6 +41,7 @@ impl Plugin for InputPlugin {
                 PreUpdate,
                 (grab_mouse, read_input, read_wheel)
                     .chain()
+                    .in_set(InputRead)
                     .after(bevy::input::InputSystems)
                     .run_if(in_state(GameState::Playing)),
             );

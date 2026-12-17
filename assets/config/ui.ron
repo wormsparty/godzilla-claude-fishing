@@ -6,4 +6,7 @@
     hints: true,
     // Size of every text and panel.
     scale: 1.0,
+    // The same on touch screens, and the most the widest panels can take there.
+    touch_scale: 1.8,
+    widest_scale: 1.35,
 )

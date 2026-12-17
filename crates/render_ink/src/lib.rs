@@ -99,6 +99,7 @@ pub struct InkComposite {
     haze: Vec4,
     style: Vec4,
     clock: Vec4,
+    eye: Vec4,
 }
 
 impl FullscreenMaterial for InkComposite {
@@ -208,9 +209,10 @@ fn update_composite(
             clock: Vec4::new(
                 boiling,
                 stepped(seconds, style.drawing_rate) * 0.006,
-                transform.translation().y,
+                0.0,
                 0.0,
             ),
+            eye: transform.translation().extend(0.0),
         };
     }
 }

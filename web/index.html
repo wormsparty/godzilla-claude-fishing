@@ -2,26 +2,73 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14202b">
   <title>Ligne de fond</title>
   <link rel="icon" href="data:,">
+  <!-- What rustc emits, and nothing else: "all-features" writes a module that only the latest
+       Firefox can read. Chromium refuses its compact imports before the game starts. -->
   <link data-trunk rel="rust" href="../crates/game/Cargo.toml" data-bin="game"
         data-cargo-profile-release="web" data-wasm-opt="z"
-        data-wasm-opt-params="--all-features">
+        data-wasm-opt-params="--enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue --enable-call-indirect-overlong">
   <link data-trunk rel="copy-dir" href="../assets">
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #14202b; }
-    #game { display: block; width: 100%; height: 100%; outline: none; }
+    /* Smaller than the page on phones, then enlarged: see `fit`. */
+    #screen { width: 100%; height: 100%; transform-origin: 0 0; }
+    /* Without `touch-action`, the browser takes the fingers back to scroll. */
+    #game { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+    body { overscroll-behavior: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     #start {
       position: fixed; inset: auto 0 9%; text-align: center; pointer-events: none;
       font: 600 1.1rem/1.4 system-ui, sans-serif; color: #f3ebd8;
     }
-    #start span { background: #14202b; padding: .5em 1em; }
+    #start span { display: inline-block; max-width: 80vw; background: #14202b; padding: .5em 1em; }
+    #turn {
+      display: none; position: fixed; inset: 0; place-content: center; padding: 2em;
+      background: #14202b; color: #f3ebd8; text-align: center; touch-action: none;
+      font: 600 1.2rem/1.5 system-ui, sans-serif;
+    }
+    @media (orientation: portrait) { .touch #turn { display: grid; } }
   </style>
 </head>
 <body>
-  <canvas id="game"></canvas>
+  <div id="screen"><canvas id="game"></canvas></div>
   <p id="start"><span>Chargement…</span></p>
+  <div id="turn">Le jeu se joue à l’horizontale.<br>Toucher l’écran, ou tourner le téléphone.</div>
+  <script>
+    // Fingers rather than a mouse. The game reads `?touch=on` too: larger words, and buttons.
+    const query = new URLSearchParams(location.search);
+    if (!query.has("touch") && matchMedia("(pointer: coarse)").matches) {
+      query.set("touch", "on");
+      history.replaceState(null, "", `?${query}${location.hash}`);
+    }
+    const touch = query.get("touch") === "on";
+    if (touch) {
+      document.documentElement.classList.add("touch");
+      // Phones have more pixels than their graphics chip can draw in ink: 720 lines are enough.
+      const LINES = 720;
+      const screen = document.getElementById("screen");
+      const fit = () => {
+        const lines = Math.min(innerWidth, innerHeight) * devicePixelRatio;
+        const times = Math.max(1, lines / LINES);
+        screen.style.width = screen.style.height = `${100 / times}%`;
+        screen.style.transform = times > 1 ? `scale(${times})` : "";
+      };
+      fit();
+      addEventListener("resize", fit);
+      // Browsers only turn the image in full screen, and only when a finger is lifted.
+      // Those that cannot (iPhone) keep the message until the phone is turned.
+      addEventListener("pointerup", async () => {
+        try {
+          if (!document.fullscreenElement) {
+            await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+          }
+          await window.screen.orientation.lock("landscape");
+        } catch { /* Not allowed here: the message remains. */ }
+      });
+    }
+  </script>
   <script>
     // Browsers keep the sound suspended until the player acts: resume it then.
     const contexts = [];
@@ -36,15 +83,33 @@
       });
     }
     const resume = () => contexts.forEach((c) => c.state === "suspended" && c.resume());
-    for (const event of ["pointerdown", "keydown"]) addEventListener(event, resume);
+    // A finger only counts once lifted.
+    for (const event of ["pointerdown", "pointerup", "keydown"]) addEventListener(event, resume);
+    // A phone put away must be silent: the game itself is already stopped.
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) contexts.forEach((c) => c.state === "running" && c.suspend());
+      else resume();
+    });
   </script>
   <script>
     const start = document.getElementById("start");
+    const say = (text) => {
+      start.firstChild.textContent = text;
+      document.body.append(start);
+    };
     addEventListener("TrunkApplicationStarted", () => {
-      start.firstChild.textContent = "Cliquer pour jouer — Échap pour libérer la souris";
+      say(touch ? "Toucher pour jouer" : "Cliquer pour jouer — Échap pour libérer la souris");
       // This click also captures the mouse and allows the sound to start.
       addEventListener("pointerdown", () => start.remove(), { once: true });
     });
+    // Nobody reads the console of a phone: a game that cannot go on says why.
+    const fail = (error) => {
+      const fatal = error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError
+        || error instanceof WebAssembly.RuntimeError || !window.wasmBindings;
+      if (fatal) say(`Le jeu s’est arrêté. ${error}`);
+    };
+    addEventListener("error", (event) => event.error && fail(event.error));
+    addEventListener("unhandledrejection", (event) => fail(event.reason));
     // Right click is an action of the game.
     addEventListener("contextmenu", (event) => event.preventDefault());
   </script>

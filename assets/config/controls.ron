@@ -17,4 +17,26 @@
         Notebook: [Key(Tab)],
         Pause: [Key(Escape)],
     },
+    // Touch screens. Lengths are shares of the height of the image.
+    touch: (
+        // Radians for a finger that crosses the height of the image.
+        look: 2.6,
+        // Share of the width, from the left, where a finger walks; elsewhere it turns the view.
+        walk_side: 0.42,
+        // Radius of the stick, then shares of it: still under the first, running beyond the second.
+        stick: 0.13,
+        dead: 0.18,
+        run: 1.35,
+        // Size felt, relative to the size drawn.
+        reach: 1.15,
+        text: 0.038,
+        // From the corner of the image to the centre.
+        buttons: {
+            Primary: (right: true, bottom: true, x: 0.24, y: 0.27, radius: 0.13),
+            Secondary: (right: true, bottom: true, x: 0.50, y: 0.16, radius: 0.095),
+            Interact: (right: true, bottom: true, x: 0.46, y: 0.42, radius: 0.095),
+            Notebook: (right: false, bottom: false, x: 0.16, y: 0.13, radius: 0.085),
+            Pause: (right: true, bottom: false, x: 0.16, y: 0.13, radius: 0.085),
+        },
+    ),
 )

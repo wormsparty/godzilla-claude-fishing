@@ -16,6 +16,7 @@ Ce fichier est à la fois la vision, le plan d'implémentation et les consignes 
 - M6 dans la version web publiée : vérifié le 2026-12-17 dans Firefox sans fenêtre, plan fixe de l'acte 4, 54 images/s (WebGPU) et 61 (WebGL2). Attaques non essayées dans le navigateur.
 - M7 : trois treuils-harpons, la bête traînée vers le dépôt, sortie par la digue, explosions, plan final, titre et générique. Vérifié par un tireur simulé (`sim/tests/riposte.rs`) et par captures.
 - **Prochaine étape :** faire essayer M5, M6 et M7 par l'utilisateur (difficulté, lisibilité, durée totale, sons ; **l'agent ne peut pas écouter les sons**), vérifier M7 dans la version web construite par la CI, puis M8 (finition).
+- **Téléphone** (2026-12-17) : blocage sur « Chargement… » corrigé, contrôles tactiles et vue horizontale codés. À vérifier sur le téléphone de l'utilisateur (Brave, Android) une fois la version web publiée : prise en main, images par seconde.
 - **Nouveau héros dans le jeu** (demandé par l'utilisateur, silhouette acceptée le 2026-12-17, « on affinera plus tard ») : modèle généré par `tools/forge/src/angler.rs`, animé par `game/src/figure.rs`. Mouvements à faire essayer à l'utilisateur.
 - Dépôt git local, branche `main`. Ne committer que sur demande.
 
@@ -76,6 +77,8 @@ Un éventuel ralenti est **purement visuel** : la simulation garde son rythme (n
 
 ### Contrôles
 WASD par position physique des touches (`KeyCode`), donc ZQSD en AZERTY ; l'utilisateur est en QWERTZ, souris pour la caméra, molette pour sa distance, Maj courir, E interagir / monter en barque, Échap pause. Remappage prévu via une table d'actions.
+
+**Écran tactile** (`game/src/touch.rs`, réglages dans `controls.ron`, `touch`) : pouce gauche pour marcher (pousser loin pour courir), pouce droit pour regarder, pincer pour la distance, et des boutons qui n'apparaissent que lorsqu'ils servent. Glisser depuis « Ligne » vise en même temps.
 
 ## 4. Direction artistique
 
@@ -251,6 +254,7 @@ cargo run -p sim --example flight -- captures/flight.ron town 1   # replay de l'
 cargo run -p game -- --replay captures/flight.ron --from 3500 --eye 22,3.6,190,-14,14,172 --shot out.png --shot-tick 3780   # caméra fixe : œil, puis cible
 cargo run --release -p game -- --replay captures/flight.ron --from 3300 --pace on --size 2560x1440   # temps des images, toutes les 5 s
 cargo run -p sim --example story -- captures/story.ron 1   # replay des actes 1 à 3 ; affiche le tick des moments forts
+cargo run -p game -- --touch on --size 1600x720 --shot out.png   # interface d'un téléphone (essayer aussi 1280x720)
 WGPU_SETTINGS_PRIO=webgl2 cargo run -p game -- ...  # rendu natif avec les limites de WebGL2
 cargo run -p sim --example finale -- captures/finale.ron 1   # replay des actes 5 et 6, jusqu'au générique ; affiche le tick des moments forts
 tools/web_check/run.sh dist/web "?view=3" captures/web.png 8     # essai dans Firefox sans fenêtre
@@ -394,9 +398,18 @@ Prises pendant M7 (2026-12-17) :
 - **Les replays antérieurs à M7 ne se lisent plus.**
 
 Après un essai de l'utilisateur (2026-12-17) :
-- **Caméra centrée derrière le héros**, jamais décalée sur le côté (inconfort, nausée). Elle tourne autour d'un point au-dessus de sa tête (`EYE_HEIGHT`), pour qu'il ne couvre pas l'horizon.
+- **Caméra centrée derrière le héros**, jamais décalée sur le côté (inconfort, nausée). Elle tourne autour du haut de son corps (`EYE_HEIGHT`), pour le montrer en entier, la tête sous l'horizon ; plus haut, il sortait par le bas de l'image. Elle monte quand il pêche (`AIM_HEIGHT`), pour dégager le bouchon.
 - **La molette règle la distance**, à pied et en barque : `zoom` dans `controls.ron`, `--zoom` pour les captures.
 - **Tourner ne ralentit plus :** vitesse et direction sont adoucies séparément, dans `sim` (`steer`) et dans l'animation (`follow`). Interpoler le vecteur faisait passer la vitesse par zéro. Les replays d'avant se lisent, mais peuvent diverger : les refaire.
+- **Aucun bruit fixé à l'écran ne doit décider de ce qui est dessiné**, ni aucune grande plaque : l'utilisateur y voit un pare-brise sale. Dans `composite.wesl`, la brume dépend de la vraie distance à l'œil et passe d'un plan à l'autre par petites touches (trame, ou trait par trait) ; les levées de plume (`lifts`) sont ancrées au décor ; les joints trop serrés (planches) s'effacent peu à peu (`crowding`).
 - **Défaut connu, antérieur à ces changements :** à l'acte 5, avec environ une graine sur trois, une main de la bête s'enfonce de quelques mètres dans le quai (`FIXME` dans `sim/tests/riposte.rs`).
 
 Mesures de M7 : en 1440p sur la RTX 4060 Ti, 3,2 à 5,2 ms par image en moyenne, 9,3 ms au pire moment ; image identique au pixel près avec les limites de WebGL2. Tireur simulé : acte 5 en 3 min 30 à 5 min 45 depuis le phare, puis environ 1 min 20 jusqu'au générique. Version web de M7 non construite ni essayée.
+
+Prises pour les téléphones (2026-12-17) :
+- **Ne jamais passer `--all-features` à `wasm-opt` :** il écrit alors des « compact imports », que Firefox lit mais pas Chromium ; le jeu restait sur « Chargement… » dans Chrome et Brave, ordinateur compris. `web/index.html` liste les fonctions que rustc utilise, et `web/build.sh` fait lire chaque module par Node (même moteur que Chromium) avant publication. Un essai dans Firefox seul ne suffit pas.
+- **WebGL2 par défaut sur téléphone** (`choose.html`) ; `?api=webgpu` force l'autre.
+- **La page ajoute `?touch=on`** si le doigt est le pointeur principal : textes plus grands (`touch_scale`), messages en haut, boutons. Un doigt posé active les contrôles de toute façon.
+- **Vue horizontale :** les navigateurs ne l'imposent qu'en plein écran, après un toucher. Debout, un message le demande et le jeu se met en pause ; sur iPhone, il faut tourner le téléphone soi-même.
+- **Image limitée à 720 lignes sur téléphone**, agrandie par la page (`fit`) : `#screen` est plus petit, puis mis à l'échelle.
+- Une erreur fatale s'affiche à l'écran, et le son s'arrête quand la page est cachée.

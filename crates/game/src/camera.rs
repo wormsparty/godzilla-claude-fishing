@@ -12,13 +12,14 @@ use crate::{
     simulation::View,
 };
 
-/// Height of the point the camera turns around, above the player's feet: over the head, and more
-/// for each metre of distance. The player stays in the middle of the image, under the horizon.
-const EYE_HEIGHT: (f32, f32) = (1.75, 0.15);
+/// Height of the point the camera turns around, above the player's feet, and more for each metre of
+/// distance. Low enough to show the whole player, from head to feet; the camera itself is a little
+/// higher, over the head, so that nobody hides the horizon.
+const EYE_HEIGHT: (f32, f32) = (1.4, 0.05);
 /// The same to look at a catch, or behind a harpoon winch.
 const EYE_HEIGHT_SHOWING: f32 = 1.5;
 const EYE_HEIGHT_POST: f32 = 2.45;
-const DISTANCE: f32 = 4.2;
+const DISTANCE: f32 = 4.6;
 /// Aboard, the whole boat must be seen.
 const DISTANCE_ABOARD: f32 = 7.5;
 /// To look at a catch.
@@ -29,7 +30,7 @@ const FIELD_FLOAT: f32 = 34.0;
 /// Behind a harpoon winch: distance, field.
 const POST: (f32, f32) = (3.1, 46.0);
 /// Height added while aiming, so that nobody hides the target.
-const AIM_HEIGHT: f32 = 0.9;
+const AIM_HEIGHT: f32 = 1.65;
 /// Taken away for someone seated on the bench, whose head is lower.
 const SEATED: f32 = 0.45;
 /// Last shot: in front of the one who leaves, low; then it rises and moves away.
@@ -187,7 +188,7 @@ fn place(
 
     let aim = match player.rod {
         Rod::Charging { .. } | Rod::Flying { .. } => 1.0,
-        Rod::Waiting { .. } | Rod::Fighting(_) | Rod::Snagged { .. } => 0.25,
+        Rod::Waiting { .. } | Rod::Fighting(_) | Rod::Snagged { .. } => 0.5,
         _ => 0.0,
     };
     smooth.aim += (aim - smooth.aim) * (5.0 * dt).min(1.0);

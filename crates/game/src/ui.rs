@@ -14,6 +14,7 @@ use crate::{
     options::Options,
     scene::SceneSystems,
     simulation::{Happened, SimulationStart, View},
+    touch::TouchControls,
 };
 
 /// Times a reminder is shown before being considered known.
@@ -100,7 +101,7 @@ enum Regret {
 
 /// Colour of the palette, as an index: ink, shadow, main, light.
 #[derive(Component, Clone, Copy)]
-enum Tint {
+pub enum Tint {
     Text(usize),
     Back(usize),
     Picture(usize),
@@ -108,7 +109,7 @@ enum Tint {
 
 /// Colour of the border.
 #[derive(Component, Clone, Copy)]
-struct Frame(usize);
+pub struct Frame(pub usize);
 
 #[derive(Component)]
 struct OfferBox;
@@ -157,14 +158,21 @@ enum EntryPart {
     Record,
 }
 
-struct Fonts {
+pub struct Fonts {
     regular: Handle<Font>,
     bold: Handle<Font>,
 }
 
 impl Fonts {
+    pub fn load(assets: &AssetServer) -> Self {
+        Self {
+            regular: assets.load("fonts/Cantarell-Regular.otf"),
+            bold: assets.load("fonts/Cantarell-Bold.otf"),
+        }
+    }
+
     /// Sizes follow the height of the window, as the drawing does.
-    fn text(&self, bold: bool, size: f32) -> TextFont {
+    pub fn text(&self, bold: bool, size: f32) -> TextFont {
         TextFont {
             font: if bold { &self.bold } else { &self.regular }.clone().into(),
             font_size: FontSize::Vh(size),
@@ -188,16 +196,21 @@ fn paper() -> impl Bundle {
 fn spawn(
     mut commands: Commands,
     config: Res<Config>,
+    touch: Res<TouchControls>,
     assets: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let fonts = Fonts {
-        regular: assets.load("fonts/Cantarell-Regular.otf"),
-        bold: assets.load("fonts/Cantarell-Bold.otf"),
+    let fonts = Fonts::load(&assets);
+    let scale = if touch.active {
+        config.ui.touch_scale
+    } else {
+        config.ui.scale
     };
-    let scale = config.ui.scale;
     let vh = |value: f32| Val::Vh(value * scale);
-    let text = |bold: bool, size: f32, tint: usize| {
+    // What already fills the image grows less.
+    let wide = scale.min(config.ui.widest_scale.max(config.ui.scale));
+    let wide_vh = |value: f32| Val::Vh(value * wide);
+    let sized = |bold: bool, size: f32, tint: usize, scale: f32| {
         (
             Text::default(),
             fonts.text(bold, size * scale),
@@ -205,6 +218,8 @@ fn spawn(
             Tint::Text(tint),
         )
     };
+    let text = |bold, size, tint| sized(bold, size, tint, scale);
+    let wide_text = |bold, size, tint| sized(bold, size, tint, wide);
     let key_cap = || {
         (
             Node {
@@ -216,11 +231,13 @@ fn spawn(
         )
     };
 
-    // Bottom of the image: what can be done here, then how to do it.
+    // Edge of the image: what can be done here, then how to do it.
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
-            bottom: vh(5.0),
+            // Thumbs hide the bottom of a touch screen.
+            top: if touch.active { vh(2.5) } else { Val::Auto },
+            bottom: if touch.active { Val::Auto } else { vh(5.0) },
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
@@ -287,7 +304,8 @@ fn spawn(
             hidden(Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(61.0),
-                top: Val::Percent(16.0),
+                // Under the buttons of a touch screen.
+                top: Val::Percent(if touch.active { 25.0 } else { 16.0 }),
                 max_width: vh(58.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: vh(0.3),
@@ -370,7 +388,7 @@ fn spawn(
             ))
             .with_children(|band| {
                 let size = if bold { 11.0 } else { 3.4 };
-                let mut words = band.spawn((text(bold, size, 3), Ending(from, until)));
+                let mut words = band.spawn((wide_text(bold, size, 3), Ending(from, until)));
                 words.insert((Text::new(line), Visibility::Hidden));
             });
     }
@@ -419,7 +437,11 @@ fn spawn(
                     let mut title = card.spawn(text(true, 5.0, 0));
                     title.insert(Text::new(&config.texts.paused));
                     let mut line = card.spawn(text(false, 2.1, 1));
-                    line.insert(Text::new(&config.texts.resume));
+                    line.insert(Text::new(if touch.active {
+                        &config.texts.touch.resume
+                    } else {
+                        &config.texts.resume
+                    }));
                 });
         });
 
@@ -439,11 +461,11 @@ fn spawn(
             center
                 .spawn((
                     Node {
-                        width: vh(112.0),
+                        width: wide_vh(112.0),
                         flex_direction: FlexDirection::Column,
-                        padding: UiRect::all(vh(4.0)),
-                        row_gap: vh(2.0),
-                        border: UiRect::all(vh(0.35)),
+                        padding: UiRect::all(wide_vh(4.0)),
+                        row_gap: wide_vh(2.0),
+                        border: UiRect::all(wide_vh(0.35)),
                         ..default()
                     },
                     paper(),
@@ -451,27 +473,34 @@ fn spawn(
                     BorderColor::default(),
                 ))
                 .with_children(|page| {
-                    let mut title = page.spawn(text(true, 4.2, 0));
+                    let mut title = page.spawn(wide_text(true, 4.2, 0));
                     title.insert(Text::new(&config.texts.notebook));
+                    if touch.active {
+                        // Away from the button of the corner.
+                        title.insert(Node {
+                            align_self: AlignSelf::Center,
+                            ..default()
+                        });
+                    }
                     page.spawn(Node {
                         display: Display::Grid,
                         grid_template_columns: RepeatedGridTrack::flex(2, 1.0),
-                        column_gap: vh(5.0),
-                        row_gap: vh(2.2),
+                        column_gap: wide_vh(5.0),
+                        row_gap: wide_vh(2.2),
                         ..default()
                     })
                     .with_children(|grid| {
                         for species in Species::ALL {
                             grid.spawn(Node {
                                 align_items: AlignItems::Center,
-                                column_gap: vh(2.0),
+                                column_gap: wide_vh(2.0),
                                 ..default()
                             })
                             .with_children(|row| {
                                 row.spawn((
                                     Node {
-                                        width: vh(27.0),
-                                        height: vh(11.0),
+                                        width: wide_vh(27.0),
+                                        height: wide_vh(11.0),
                                         flex_shrink: 0.0,
                                         ..default()
                                     },
@@ -485,11 +514,11 @@ fn spawn(
                                 })
                                 .with_children(|lines| {
                                     lines.spawn((
-                                        text(true, 2.6, 0),
+                                        wide_text(true, 2.6, 0),
                                         Entry(species, EntryPart::Name),
                                     ));
                                     lines.spawn((
-                                        text(false, 1.9, 1),
+                                        wide_text(false, 1.9, 1),
                                         Entry(species, EntryPart::Record),
                                     ));
                                 });
@@ -505,7 +534,7 @@ fn color(palette: &InkPalette, slot: usize) -> Color {
 }
 
 /// The interface follows the palette of the scene.
-fn paint(
+pub fn paint(
     palette: Res<InkPalette>,
     mut texts: Query<(&Tint, &mut TextColor)>,
     mut backs: Query<(&Tint, &mut BackgroundColor)>,
@@ -589,11 +618,13 @@ fn turn_page(
     config: Res<Config>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    touch: Res<TouchControls>,
     options: Res<Options>,
     mut memory: ResMut<Memory>,
     mut page: ResMut<Page>,
 ) {
-    if config.just_pressed(Action::Notebook, &keys, &mouse) {
+    if config.just_pressed(Action::Notebook, &keys, &mouse) || touch.just_pressed(Action::Notebook)
+    {
         page.open = !page.open;
         memory.read = true;
     }
@@ -602,7 +633,7 @@ fn turn_page(
     }
 }
 
-fn display(node: &mut Mut<Node>, shown: bool) {
+pub fn display(node: &mut Mut<Node>, shown: bool) {
     let display = if shown { Display::Flex } else { Display::None };
     if node.display != display {
         node.display = display;
@@ -615,18 +646,11 @@ fn write(text: &mut Mut<Text>, value: &str) {
     }
 }
 
-fn show_offer(
-    config: Res<Config>,
-    local: Res<LocalPlayer>,
-    view: Res<View>,
-    page: Res<Page>,
-    mut boxes: Query<&mut Node, With<OfferBox>>,
-    mut keys: Query<&mut Text, (With<OfferKey>, Without<OfferText>)>,
-    mut texts: Query<&mut Text, (With<OfferText>, Without<OfferKey>)>,
-) {
+/// What can be done here, if it is worth saying.
+pub fn offer(view: &View, local: &LocalPlayer, page: &Page) -> Option<Offer> {
     let player = view.current.players.get(usize::from(local.id.0));
     // Nobody reads while waiting for the float to go down.
-    let offer = player
+    player
         .filter(|player| player.rod.is_idle() || player.rod.float().is_some())
         .and_then(|player| player.offer)
         .filter(|_| !page.open)
@@ -643,13 +667,27 @@ fn show_offer(
         .filter(|offer| *offer != Offer::Leave)
         .filter(|_| view.current.story.burn_tick.is_none())
         // Walking is enough to get up: no need to repeat it all along.
-        .filter(|offer| player.is_some_and(|p| *offer != Offer::Stand || p.rod.is_idle()));
+        .filter(|offer| player.is_some_and(|p| *offer != Offer::Stand || p.rod.is_idle()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_offer(
+    config: Res<Config>,
+    local: Res<LocalPlayer>,
+    touch: Res<TouchControls>,
+    view: Res<View>,
+    page: Res<Page>,
+    mut boxes: Query<&mut Node, With<OfferBox>>,
+    mut keys: Query<&mut Text, (With<OfferKey>, Without<OfferText>)>,
+    mut texts: Query<&mut Text, (With<OfferText>, Without<OfferKey>)>,
+) {
+    let offer = offer(&view, &local, &page);
     for mut node in &mut boxes {
         display(&mut node, offer.is_some());
     }
     if let Some(offer) = offer {
         for mut text in &mut keys {
-            write(&mut text, &config.label(Action::Interact));
+            write(&mut text, &config.label(Action::Interact, touch.active));
         }
         for mut text in &mut texts {
             write(&mut text, config.texts.offer(offer));
@@ -664,6 +702,7 @@ fn show_message(
     local: Res<LocalPlayer>,
     view: Res<View>,
     page: Res<Page>,
+    touch: Res<TouchControls>,
     memory: Res<Memory>,
     obstacles: Res<crate::scene::Obstacles>,
     mut boxes: Query<&mut Node, With<HintBox>>,
@@ -793,7 +832,12 @@ fn show_message(
             }
             Rod::Fighting(fight) if memory.caught < LEARNT => {
                 if fight.running && fight.tension > 0.5 {
-                    Some((None, &hints.lean))
+                    let lean = if touch.active {
+                        &texts_of.touch.lean
+                    } else {
+                        &hints.lean
+                    };
+                    Some((None, lean))
                 } else {
                     Some((Some(Action::Primary), &hints.reel))
                 }
@@ -815,7 +859,7 @@ fn show_message(
     };
     for (mut text, cap) in &mut keys {
         if let Some(action) = action {
-            write(&mut text, &config.label(action));
+            write(&mut text, &config.label(action, touch.active));
         }
         if let Ok(mut node) = caps.get_mut(cap.parent()) {
             display(&mut node, action.is_some());

@@ -22,6 +22,7 @@ Options:
   --board NAME       studio with the player's model: sheet, close or play
   --pace on          draw as fast as possible, and log the time of images every 5 s
   --notebook on      open the notebook
+  --touch on         controls for a touch screen, without waiting for a finger
   --zoom X           distance of the camera, relative to the usual one
   --orbit DEGREES    turn the fixed viewpoint, in degrees per second
   --record FILE      write a replay of the game when leaving
@@ -59,6 +60,7 @@ pub struct Options {
     pub board: Option<Board>,
     pub pace: bool,
     pub notebook: bool,
+    pub touch: bool,
     pub record: Option<PathBuf>,
     pub replay: Option<PathBuf>,
     pub from: u64,
@@ -84,6 +86,7 @@ impl Default for Options {
             board: None,
             pace: false,
             notebook: false,
+            touch: false,
             record: None,
             replay: None,
             from: 0,
@@ -151,6 +154,7 @@ impl Options {
                 }
                 "--pace" => options.pace = value == "on",
                 "--notebook" => options.notebook = value == "on",
+                "--touch" => options.touch = value == "on",
                 "--record" => options.record = Some(value.into()),
                 "--replay" => options.replay = Some(value.into()),
                 "--from" => options.from = number()?,
