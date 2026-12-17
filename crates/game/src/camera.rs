@@ -5,15 +5,19 @@ use sim::Rod;
 use crate::{
     GameState, board,
     creature::Tremor,
-    input::LocalPlayer,
+    input::{LocalPlayer, Zoom},
     options::Options,
     scene::{self, Obstacles, VIEWS},
     shot::ShotTarget,
     simulation::View,
 };
 
-/// Height of the point the camera looks at, above the player's feet.
-const EYE_HEIGHT: f32 = 1.5;
+/// Height of the point the camera turns around, above the player's feet: over the head, and more
+/// for each metre of distance. The player stays in the middle of the image, under the horizon.
+const EYE_HEIGHT: (f32, f32) = (1.75, 0.15);
+/// The same to look at a catch, or behind a harpoon winch.
+const EYE_HEIGHT_SHOWING: f32 = 1.5;
+const EYE_HEIGHT_POST: f32 = 2.45;
 const DISTANCE: f32 = 4.2;
 /// Aboard, the whole boat must be seen.
 const DISTANCE_ABOARD: f32 = 7.5;
@@ -22,8 +26,12 @@ const DISTANCE_SHOWING: f32 = 2.5;
 /// Vertical field of view, in degrees, and when the eyes are on the float.
 const FIELD: f32 = 50.0;
 const FIELD_FLOAT: f32 = 34.0;
-/// Behind a harpoon winch: distance, height added, shift aside, field.
-const POST: (f32, f32, f32, f32) = (3.1, 0.55, 1.15, 46.0);
+/// Behind a harpoon winch: distance, field.
+const POST: (f32, f32) = (3.1, 46.0);
+/// Height added while aiming, so that nobody hides the target.
+const AIM_HEIGHT: f32 = 0.9;
+/// Taken away for someone seated on the bench, whose head is lower.
+const SEATED: f32 = 0.45;
 /// Last shot: in front of the one who leaves, low; then it rises and moves away.
 /// Distance, height, shift aside, at the beginning and at the end.
 const LEAVING: [Vec3; 2] = [Vec3::new(0.95, 0.62, 2.7), Vec3::new(9.0, 19.0, 58.0)];
@@ -42,9 +50,13 @@ pub struct CameraSystems;
 struct Smooth {
     started: bool,
     distance: f32,
+    /// Distance without obstacles.
+    wanted: f32,
     height: f32,
+    /// Of the point looked at, above the feet.
+    above: f32,
     field: f32,
-    /// 1 while aiming: higher and further aside, so that nobody hides the target.
+    /// 1 while aiming.
     aim: f32,
 }
 
@@ -88,6 +100,7 @@ fn place(
     options: Res<Options>,
     view: Res<View>,
     local: Res<LocalPlayer>,
+    zoom: Res<Zoom>,
     obstacles: Res<Obstacles>,
     tremor: Res<Tremor>,
     mut smooth: Local<Smooth>,
@@ -143,14 +156,22 @@ fn place(
     let wanted = match (showing, aboard) {
         _ if serving => POST.0,
         (true, _) => DISTANCE_SHOWING,
-        (_, true) => DISTANCE_ABOARD,
-        _ => DISTANCE,
+        (_, true) => DISTANCE_ABOARD * zoom.0,
+        _ => DISTANCE * zoom.0,
+    };
+    let above = match showing {
+        _ if serving => EYE_HEIGHT_POST,
+        true => EYE_HEIGHT_SHOWING,
+        _ if player.seat.is_some() => EYE_HEIGHT.0 - SEATED + EYE_HEIGHT.1 * wanted,
+        _ => EYE_HEIGHT.0 + EYE_HEIGHT.1 * wanted,
     };
     if !smooth.started {
         *smooth = Smooth {
             started: true,
             distance: wanted,
+            wanted,
             height: player.position.y,
+            above,
             field: FIELD,
             aim: 0.0,
         };
@@ -160,9 +181,13 @@ fn place(
     let rate = if aboard { 2.5 } else { 12.0 };
     smooth.height += (player.position.y - smooth.height) * (rate * dt).min(1.0);
 
+    let ease = 1.0 - (-9.0 * dt).exp();
+    smooth.wanted += (wanted - smooth.wanted) * ease;
+    smooth.above += (above - smooth.above) * ease;
+
     let aim = match player.rod {
         Rod::Charging { .. } | Rod::Flying { .. } => 1.0,
-        Rod::Waiting { .. } | Rod::Fighting(_) | Rod::Snagged { .. } => 0.6,
+        Rod::Waiting { .. } | Rod::Fighting(_) | Rod::Snagged { .. } => 0.25,
         _ => 0.0,
     };
     smooth.aim += (aim - smooth.aim) * (5.0 * dt).min(1.0);
@@ -179,18 +204,10 @@ fn place(
             },
         0.0,
     );
-    let above = 0.8 * smooth.aim + if serving { POST.1 } else { 0.0 };
-    let center = player.position.with_y(smooth.height) + Vec3::Y * (EYE_HEIGHT + above);
-    let aside = match (showing, aboard) {
-        _ if serving => POST.2,
-        (true, _) => 0.3,
-        (_, true) => 0.0,
-        _ => 0.5,
-    } + 0.55 * smooth.aim;
-    let shoulder = rotation * Vec3::X * aside;
-    let focus = center + shoulder * free_share(&obstacles.0, center, shoulder);
-    let back = rotation * Vec3::Z * wanted;
-    let free = wanted * free_share(&obstacles.0, focus, back);
+    let above = smooth.above + AIM_HEIGHT * smooth.aim;
+    let focus = player.position.with_y(smooth.height) + Vec3::Y * above;
+    let back = rotation * Vec3::Z * smooth.wanted;
+    let free = smooth.wanted * free_share(&obstacles.0, focus, back);
     // Comes closer at once, goes back slowly.
     let eased = smooth.distance + (free - smooth.distance) * (4.0 * dt).min(1.0);
     smooth.distance = eased.min(free);
@@ -213,7 +230,7 @@ fn place(
     });
     let attention = if showing { 1.0 } else { attention };
     let field = if serving {
-        POST.3
+        POST.1
     } else {
         FIELD + (FIELD_FLOAT - FIELD) * attention
     };

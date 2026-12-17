@@ -75,7 +75,7 @@ Le héros trop cool pour regarder les explosions est une **référence d'ambianc
 Un éventuel ralenti est **purement visuel** : la simulation garde son rythme (nécessaire pour la coop).
 
 ### Contrôles
-WASD par position physique des touches (`KeyCode`), donc ZQSD en AZERTY ; l'utilisateur est en QWERTZ, souris pour la caméra, Maj courir, E interagir / monter en barque, Échap pause. Remappage prévu via une table d'actions.
+WASD par position physique des touches (`KeyCode`), donc ZQSD en AZERTY ; l'utilisateur est en QWERTZ, souris pour la caméra, molette pour sa distance, Maj courir, E interagir / monter en barque, Échap pause. Remappage prévu via une table d'actions.
 
 ## 4. Direction artistique
 
@@ -392,5 +392,11 @@ Prises pendant M7 (2026-12-17) :
 - **Après la fin :** couleurs des présages, thème calme, puis rideau d'encre sur le titre. Rien ne relance la partie : c'est pour M8.
 - **Dans `fr.ron`, une liste de longueur fixe s'écrit entre parenthèses.** Un fichier illisible fait attendre le jeu sans fin, avec une erreur dans le journal.
 - **Les replays antérieurs à M7 ne se lisent plus.**
+
+Après un essai de l'utilisateur (2026-12-17) :
+- **Caméra centrée derrière le héros**, jamais décalée sur le côté (inconfort, nausée). Elle tourne autour d'un point au-dessus de sa tête (`EYE_HEIGHT`), pour qu'il ne couvre pas l'horizon.
+- **La molette règle la distance**, à pied et en barque : `zoom` dans `controls.ron`, `--zoom` pour les captures.
+- **Tourner ne ralentit plus :** vitesse et direction sont adoucies séparément, dans `sim` (`steer`) et dans l'animation (`follow`). Interpoler le vecteur faisait passer la vitesse par zéro. Les replays d'avant se lisent, mais peuvent diverger : les refaire.
+- **Défaut connu, antérieur à ces changements :** à l'acte 5, avec environ une graine sur trois, une main de la bête s'enfonce de quelques mètres dans le quai (`FIXME` dans `sim/tests/riposte.rs`).
 
 Mesures de M7 : en 1440p sur la RTX 4060 Ti, 3,2 à 5,2 ms par image en moyenne, 9,3 ms au pire moment ; image identique au pixel près avec les limites de WebGL2. Tireur simulé : acte 5 en 3 min 30 à 5 min 45 depuis le phare, puis environ 1 min 20 jusqu'au générique. Version web de M7 non construite ni essayée.

@@ -3,7 +3,7 @@
 use std::f32::consts::{PI, TAU};
 
 use bevy::{
-    input::mouse::AccumulatedMouseMotion,
+    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
@@ -12,6 +12,7 @@ use sim::{Buttons, PlayerCommand, PlayerId};
 use crate::{
     GameState,
     config::{Action, Binding, Config},
+    options::Options,
 };
 
 /// Player controlled on this machine, and what they are asking for.
@@ -21,17 +22,24 @@ pub struct LocalPlayer {
     pub command: PlayerCommand,
 }
 
+/// Distance of the camera asked for with the wheel, relative to the usual one.
+#[derive(Resource, Debug)]
+pub struct Zoom(pub f32);
+
 pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LocalPlayer>().add_systems(
-            PreUpdate,
-            (grab_mouse, read_input)
-                .chain()
-                .after(bevy::input::InputSystems)
-                .run_if(in_state(GameState::Playing)),
-        );
+        let zoom = (app.world().get_resource::<Options>()).map_or(1.0, |options| options.zoom);
+        app.init_resource::<LocalPlayer>()
+            .insert_resource(Zoom(zoom))
+            .add_systems(
+                PreUpdate,
+                (grab_mouse, read_input, read_wheel)
+                    .chain()
+                    .after(bevy::input::InputSystems)
+                    .run_if(in_state(GameState::Playing)),
+            );
     }
 }
 
@@ -115,4 +123,28 @@ fn read_input(
     ] {
         command.buttons.set(button, held.pressed(action));
     }
+}
+
+/// Forward brings the camera closer.
+fn read_wheel(
+    config: Res<Config>,
+    scroll: Res<AccumulatedMouseScroll>,
+    window: Query<&CursorOptions, With<PrimaryWindow>>,
+    mut zoom: ResMut<Zoom>,
+) {
+    let captured = window
+        .single()
+        .is_ok_and(|cursor| cursor.grab_mode != CursorGrabMode::None);
+    if !captured || scroll.delta.y == 0.0 {
+        return;
+    }
+    let notches = match scroll.unit {
+        MouseScrollUnit::Line => scroll.delta.y,
+        // Browsers and touchpads.
+        MouseScrollUnit::Pixel => scroll.delta.y / 100.0,
+    };
+    let (notch, closest, furthest) = config.controls.zoom;
+    // Some browsers count three lines for a notch.
+    let change = (-notch * notches.clamp(-2.0, 2.0)).exp();
+    zoom.0 = (zoom.0 * change).clamp(closest, furthest);
 }

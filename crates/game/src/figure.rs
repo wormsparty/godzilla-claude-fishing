@@ -213,7 +213,7 @@ impl Figure {
     fn live(&mut self, player: &PlayerState, dt: f32, seated: bool, local: Vec3) {
         let share = |rate: f32| 1.0 - (-rate * dt).exp();
         self.seated += (f32::from(u8::from(seated)) - self.seated) * share(7.0);
-        self.pace += (local - self.pace) * share(11.0);
+        self.pace = follow(self.pace, local, share(11.0));
         self.drag += (self.pace - self.drag) * share(4.0);
         let speed = self.pace.length();
         // Longer strides when running, not only faster ones. Same law in `audio.rs`.
@@ -238,6 +238,18 @@ impl Figure {
         busy.shown = hand.plus(&busy.left, 1.0);
         busy.shown.plus(&NOTHING, 0.0)
     }
+}
+
+/// Softens a velocity. Its length apart from its direction, so that a turn is not a slowdown:
+/// legs would go from running to walking and back.
+fn follow(pace: Vec3, local: Vec3, share: f32) -> Vec3 {
+    let (now, then) = (pace.length(), local.length());
+    if now < 0.5 || then < 0.1 {
+        return pace.lerp(local, share);
+    }
+    let angle = pace.xz().angle_to(local.xz()) * share;
+    let way = Vec2::from_angle(angle).rotate(pace.xz()) / now * (now + (then - now) * share);
+    Vec3::new(way.x, 0.0, way.y)
 }
 
 /// Radians of the cycle for each metre.
@@ -612,6 +624,16 @@ mod tests {
             let travelled = (b - a) * TAU / cadence(speed);
             assert!((way - travelled).abs() < 1e-3, "{speed} m/s");
         }
+    }
+
+    #[test]
+    fn turning_around_is_still_running() {
+        let mut pace = Vec3::NEG_Z * 4.6;
+        for _ in 0..60 {
+            pace = follow(pace, Vec3::Z * 4.6, 0.17);
+            assert!((pace.length() - 4.6).abs() < 1e-3, "{pace}");
+        }
+        assert!(pace.z > 4.5);
     }
 
     #[test]

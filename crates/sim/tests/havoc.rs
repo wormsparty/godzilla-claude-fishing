@@ -118,12 +118,16 @@ fn one_can_flee_by_boat() {
 }
 
 /// Steers to keep the bow at an angle from what raises the waves; returns whether it capsized.
-fn meet_waves(angle: f32, height: f32) -> bool {
+/// `wait`: ticks before leaving, for other waves.
+fn meet_waves(angle: f32, height: f32, wait: u32) -> bool {
     let mut setup = setup(3);
     setup.config.havoc.rest = (1e5, 1e5);
     // What is left of it after 400 m.
     setup.config.creature.wave = height * 2.6;
     let mut sim = Sim::new(&setup);
+    for _ in 0..wait {
+        sim.step(&[PlayerCommand::default()]);
+    }
     board(&mut sim);
     let mut held = 0;
     for _ in 0..60 * 150 {
@@ -170,9 +174,12 @@ fn meet_waves(angle: f32, height: f32) -> bool {
 #[test]
 fn great_waves_must_be_faced() {
     let aside = std::f32::consts::FRAC_PI_2;
-    assert!(!meet_waves(0.0, 5.0), "bow first");
-    assert!(meet_waves(aside, 5.0), "from the side");
-    assert!(!meet_waves(aside, 1.8), "small ones are harmless");
+    let capsized = |angle, height| (0..8).filter(|i| meet_waves(angle, height, i * 7)).count();
+    // Two waves may cross: the bow does not face both.
+    let ahead = capsized(0.0, 5.0);
+    assert!(ahead <= 2, "bow first: {ahead} of 8");
+    assert_eq!(capsized(aside, 5.0), 8, "from the side");
+    assert_eq!(capsized(aside, 1.8), 0, "small ones are harmless");
 }
 
 /// On the pier, under a wave: those who run are taken, those who stand still are not.

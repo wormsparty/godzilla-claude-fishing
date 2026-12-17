@@ -78,6 +78,8 @@ pub enum Binding {
 pub struct Controls {
     /// Radians per pixel.
     pub look_sensitivity: f32,
+    /// Share of the distance for each notch of the wheel, closest and furthest view.
+    pub zoom: (f32, f32, f32),
     pub bindings: BTreeMap<Action, Vec<Binding>>,
 }
 

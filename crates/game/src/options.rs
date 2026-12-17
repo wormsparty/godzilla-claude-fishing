@@ -22,6 +22,7 @@ Options:
   --board NAME       studio with the player's model: sheet, close or play
   --pace on          draw as fast as possible, and log the time of images every 5 s
   --notebook on      open the notebook
+  --zoom X           distance of the camera, relative to the usual one
   --orbit DEGREES    turn the fixed viewpoint, in degrees per second
   --record FILE      write a replay of the game when leaving
   --replay FILE      play a replay
@@ -54,6 +55,7 @@ pub struct Options {
     /// Eye and target of a fixed camera.
     pub eye: Option<(Vec3, Vec3)>,
     pub near: Option<f32>,
+    pub zoom: f32,
     pub board: Option<Board>,
     pub pace: bool,
     pub notebook: bool,
@@ -78,6 +80,7 @@ impl Default for Options {
             orbit: 0.0,
             eye: None,
             near: None,
+            zoom: 1.0,
             board: None,
             pace: false,
             notebook: false,
@@ -131,6 +134,13 @@ impl Options {
                     options.eye = Some((Vec3::new(a, b, c), Vec3::new(d, e, f)));
                 }
                 "--near" => options.near = Some(value.parse().map_err(|_| invalid())?),
+                "--zoom" => {
+                    options.zoom = value
+                        .parse()
+                        .ok()
+                        .filter(|zoom| (0.1..=10.0).contains(zoom))
+                        .ok_or_else(invalid)?;
+                }
                 "--board" => {
                     options.board = Some(match value.as_str() {
                         "sheet" => Board::Sheet,

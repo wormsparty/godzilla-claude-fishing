@@ -2,6 +2,9 @@
 // KeyY and KeyZ are swapped there (KeyZ is the key labelled Y).
 (
     look_sensitivity: 0.0022,
+    // Mouse wheel: share of the distance for each notch, then closest and furthest view,
+    // relative to the usual one.
+    zoom: (0.12, 0.5, 2.2),
     bindings: {
         Forward: [Key(KeyW), Key(ArrowUp)],
         Back: [Key(KeyS), Key(ArrowDown)],

@@ -406,19 +406,21 @@ pub(crate) fn walk(
         let wanted = Vec2::new(right * cos - forward * sin, -right * sin - forward * cos) * speed;
 
         let blend = (config.acceleration * TICK_SECONDS).min(1.0);
-        let velocity = Vec2::new(body.velocity.x, body.velocity.z);
-        let mut velocity = velocity + (wanted - velocity) * blend;
-        if let Some(frame) = &frame {
-            // Water up to the knees slows down, and takes away.
-            let at = Vec2::new(body.position.x, body.position.z);
-            let depth = (frame.height(at) - body.position.y).clamp(0.0, 1.5);
-            if depth > 0.15 {
-                let grip = if player.holds() { 0.12 } else { 1.0 };
-                velocity *= 1.0 - 0.055 * depth;
-                velocity += frame.surge(at) * (grip * depth * CURRENT * TICK_SECONDS);
-            }
-        }
         let from = Vec2::new(body.position.x, body.position.z);
+        let now = Vec2::new(body.velocity.x, body.velocity.z);
+        // Water up to the knees slows down, and takes away.
+        let flood = (frame.as_ref())
+            .map(|frame| (frame, frame.height(from) - body.position.y))
+            .filter(|(_, depth)| *depth > 0.15);
+        let velocity = if let Some((frame, depth)) = flood {
+            let depth = depth.min(1.5);
+            let grip = if player.holds() { 0.12 } else { 1.0 };
+            // What the wave gives is not steered.
+            (now + (wanted - now) * blend) * (1.0 - 0.055 * depth)
+                + frame.surge(from) * (grip * depth * CURRENT * TICK_SECONDS)
+        } else {
+            steer(now, wanted, blend)
+        };
         let to = stride(&bay, from, body.position.y, velocity * TICK_SECONDS);
 
         let ground = bay.ground(to, body.position.y, STEP);
@@ -444,6 +446,18 @@ pub(crate) fn walk(
             body.yaw = wrap_angle(body.yaw + turn);
         }
     }
+}
+
+/// Goes from a velocity to another. Turning does not slow down: the speed and the direction
+/// change apart, otherwise whoever turns around while running would stop halfway.
+fn steer(velocity: Vec2, wanted: Vec2, blend: f32) -> Vec2 {
+    let (now, then) = (velocity.length(), wanted.length());
+    // Starting, stopping.
+    if now < 0.5 || then < 0.01 {
+        return velocity + (wanted - velocity) * blend;
+    }
+    let turn = Vec2::from_angle(velocity.angle_to(wanted) * blend);
+    turn.rotate(velocity) * ((now + (then - now) * blend) / now)
 }
 
 /// Where a step leads: around walls, along the edges of deep water and steep slopes.

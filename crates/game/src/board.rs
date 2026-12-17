@@ -65,7 +65,7 @@ pub fn framing(board: Board) -> (Transform, f32) {
         }
         // Behind the fourth: see `camera.rs`.
         Board::Play => {
-            let target = place(3) + Vec3::new(-0.5, 1.5, 0.0);
+            let target = place(3) + Vec3::new(0.0, 2.38, 0.0);
             (
                 target + Vec3::new(0.0, 0.33, -4.2),
                 target,

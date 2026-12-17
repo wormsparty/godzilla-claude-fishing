@@ -100,14 +100,16 @@ fn a_careful_player_fills_the_notebook() {
 #[test]
 fn careless_players_lose_fish() {
     let (mut brutal, mut absent) = (Tally::default(), 0);
-    for seed in 0..6 {
+    for seed in 0..20 {
         let tally = fish(seed, 8.0, Fisher::new(heading(), Style::Brutal));
         brutal.broke += tally.broke;
         brutal.total += tally.total;
         absent += fish(seed, 8.0, Fisher::new(heading(), Style::Absent)).total;
     }
     println!("brutal: {} caught, {} broke", brutal.total, brutal.broke);
-    assert!(brutal.broke > brutal.total);
+    // About one time out of two.
+    let share = brutal.broke as f32 / (brutal.broke + brutal.total) as f32;
+    assert!((0.42..0.65).contains(&share), "{share}");
     assert_eq!(absent, 0);
 }
 

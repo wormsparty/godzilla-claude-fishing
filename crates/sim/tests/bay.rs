@@ -231,3 +231,26 @@ fn two_players_share_the_boat() {
     assert!(after.boats[0].position.distance(start) > 4.0);
     assert!(after.players[1].position.distance(after.boats[0].position) < 2.5);
 }
+
+/// Looking around while running must not slow down, however quick the hand.
+#[test]
+fn turning_keeps_the_pace() {
+    for (turn, seconds) in [(2.0f32, 1.5f32), (6.0, 0.5), (15.0, 0.2), (190.0, 0.0166)] {
+        let mut sim = Sim::new(&setup(1));
+        run_through(&mut sim, &[("western quay", Vec2::new(-68.0, 136.0))]);
+        let mut command = towards(sim.snapshot().players[0].position, Vec2::new(44.0, 134.0));
+        command.buttons.set(Buttons::RUN, true);
+        let mut slowest = f32::MAX;
+        for tick in 0..150 {
+            if tick >= 60 && ((tick - 60) as f32) < seconds * 60.0 {
+                command.yaw += turn * TICK_SECONDS;
+            }
+            sim.step(&[command]);
+            let player = sim.snapshot().players[0];
+            if tick >= 50 {
+                slowest = slowest.min(flat(player.velocity).length());
+            }
+        }
+        assert!(slowest > 4.2, "{turn} rad/s: down to {slowest} m/s");
+    }
+}
