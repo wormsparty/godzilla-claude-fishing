@@ -79,7 +79,7 @@ pub struct SeaUniform {
     pub shocks: [Vec4; 4],
     /// Mean level, choppiness, half width of shock waves. `w` is [`InkStyle::drawing_clock`](crate::InkStyle::drawing_clock).
     pub shape: Vec4,
-    /// Outer z, inner z, share of the waves kept inside.
+    /// Outer z, inner z, share of the waves kept inside. `w`: 0 for a sea without dark strokes, 1 with.
     pub shelter: Vec4,
 }
 

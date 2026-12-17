@@ -1,5 +1,6 @@
 use bevy::{camera::RenderTarget, prelude::*};
 use render_ink::{InkComposite, ink_camera};
+use sim::Rod;
 
 use crate::{
     GameState,
@@ -15,6 +16,11 @@ const EYE_HEIGHT: f32 = 1.5;
 const DISTANCE: f32 = 4.2;
 /// Aboard, the whole boat must be seen.
 const DISTANCE_ABOARD: f32 = 7.5;
+/// To look at a catch.
+const DISTANCE_SHOWING: f32 = 2.5;
+/// Vertical field of view, in degrees, and when the eyes are on the float.
+const FIELD: f32 = 50.0;
+const FIELD_FLOAT: f32 = 34.0;
 /// Kept between the camera and walls, ground or water.
 const MARGIN: f32 = 0.3;
 
@@ -27,6 +33,9 @@ struct Smooth {
     started: bool,
     distance: f32,
     height: f32,
+    field: f32,
+    /// 1 while aiming: higher and further aside, so that nobody hides the target.
+    aim: f32,
 }
 
 pub struct CameraPlugin;
@@ -47,9 +56,11 @@ impl Plugin for CameraPlugin {
 fn spawn(mut commands: Commands, target: Option<Res<ShotTarget>>) {
     let mut camera = commands.spawn((
         Camera3d::default(),
+        // Captures draw to an image, which is not the default target of the interface.
+        IsDefaultUiCamera,
         ink_camera(),
         Projection::from(PerspectiveProjection {
-            fov: 50f32.to_radians(),
+            fov: FIELD.to_radians(),
             near: 0.1,
             far: 5000.0,
             ..default()
@@ -69,9 +80,9 @@ fn place(
     local: Res<LocalPlayer>,
     obstacles: Res<Obstacles>,
     mut smooth: Local<Smooth>,
-    mut camera: Query<&mut Transform, With<InkComposite>>,
+    mut camera: Query<(&mut Transform, &mut Projection), With<InkComposite>>,
 ) {
-    let Ok(mut transform) = camera.single_mut() else {
+    let Ok((mut transform, mut projection)) = camera.single_mut() else {
         return;
     };
     if let Some(number) = options.view {
@@ -86,12 +97,19 @@ fn place(
         return;
     };
     let aboard = player.aboard.is_some();
-    let wanted = if aboard { DISTANCE_ABOARD } else { DISTANCE };
+    let showing = matches!(player.rod, Rod::Showing { .. });
+    let wanted = match (showing, aboard) {
+        (true, _) => DISTANCE_SHOWING,
+        (_, true) => DISTANCE_ABOARD,
+        _ => DISTANCE,
+    };
     if !smooth.started {
         *smooth = Smooth {
             started: true,
             distance: wanted,
             height: player.position.y,
+            field: FIELD,
+            aim: 0.0,
         };
     }
     // Steps and small waves do not shake the view.
@@ -99,14 +117,26 @@ fn place(
     let rate = if aboard { 2.5 } else { 12.0 };
     smooth.height += (player.position.y - smooth.height) * (rate * dt).min(1.0);
 
+    let aim = match player.rod {
+        Rod::Charging { .. } | Rod::Flying { .. } => 1.0,
+        Rod::Waiting { .. } | Rod::Fighting(_) => 0.6,
+        _ => 0.0,
+    };
+    smooth.aim += (aim - smooth.aim) * (5.0 * dt).min(1.0);
+
     let rotation = Quat::from_euler(
         EulerRot::YXZ,
         local.command.yaw,
         local.command.pitch - if aboard { 0.14 } else { 0.08 },
         0.0,
     );
-    let center = player.position.with_y(smooth.height) + Vec3::Y * EYE_HEIGHT;
-    let shoulder = rotation * Vec3::X * if aboard { 0.0 } else { 0.5 };
+    let center = player.position.with_y(smooth.height) + Vec3::Y * (EYE_HEIGHT + 0.8 * smooth.aim);
+    let aside = match (showing, aboard) {
+        (true, _) => 0.3,
+        (_, true) => 0.0,
+        _ => 0.5,
+    } + 0.55 * smooth.aim;
+    let shoulder = rotation * Vec3::X * aside;
     let focus = center + shoulder * free_share(&obstacles.0, center, shoulder);
     let back = rotation * Vec3::Z * wanted;
     let free = wanted * free_share(&obstacles.0, focus, back);
@@ -121,6 +151,18 @@ fn place(
         .max(view.sea(fraction).height(eye.xz()));
     eye.y = eye.y.max(floor + MARGIN);
     *transform = Transform::from_translation(eye).with_rotation(rotation);
+
+    // Looking at the float brings it closer, as attention does.
+    let attention = player.rod.float().map_or(0.0, |at| {
+        let towards = (Vec3::new(at.x, 0.0, at.y) - eye).normalize_or_zero();
+        ((towards.dot(rotation * Vec3::NEG_Z) - 0.90) / 0.07).clamp(0.0, 1.0)
+    });
+    let attention = if showing { 1.0 } else { attention };
+    let field = FIELD + (FIELD_FLOAT - FIELD) * attention;
+    smooth.field += (field - smooth.field) * (1.6 * dt).min(1.0);
+    if let Projection::Perspective(perspective) = &mut *projection {
+        perspective.fov = smooth.field.to_radians();
+    }
 }
 
 /// How much of `path` can be travelled before hitting a wall, 0 to 1.

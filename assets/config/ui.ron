@@ -1,0 +1,9 @@
+(
+    // Accessibility: shows the tension of the line as a bar, besides the rod and the sound.
+    tension_gauge: false,
+    // Reminders of the controls, until each has been used,
+    // and warnings when the line is about to be lost.
+    hints: true,
+    // Size of every text and panel.
+    scale: 1.0,
+)

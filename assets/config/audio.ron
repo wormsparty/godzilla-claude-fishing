@@ -1,0 +1,11 @@
+// Volumes, 0 to 1.
+(
+    master: 0.9,
+    music: 0.5,
+    ambience: 0.6,
+    effects: 0.8,
+    radio: 0.6,
+    // The theme plays, then leaves room for the sea. In seconds.
+    music_plays: 240.0,
+    music_rests: 45.0,
+)

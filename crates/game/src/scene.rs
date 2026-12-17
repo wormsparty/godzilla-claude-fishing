@@ -1,6 +1,7 @@
 //! The bay, drawn from the description of the simulation.
 
 use bevy::{
+    camera::visibility::NoFrustumCulling,
     ecs::system::EntityCommands,
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster},
     mesh::MeshTag,
@@ -13,13 +14,14 @@ use sim::{
 };
 
 use crate::{
-    GameState, boat, figure, ground,
+    GameState, birds, boat, figure, furniture, ground,
     shapes::{self, Shape},
     simulation::{SimulationStart, View},
+    tackle, water,
 };
 
 /// Fixed viewpoints for captures: eye and target.
-pub const VIEWS: [(Vec3, Vec3); 8] = [
+pub const VIEWS: [(Vec3, Vec3); 9] = [
     // The pier, the boat, the lighthouse: what the game begins with.
     (Vec3::new(-104.0, 4.2, 103.0), Vec3::new(-66.0, 2.6, 20.0)),
     // The bay from the quay.
@@ -36,10 +38,15 @@ pub const VIEWS: [(Vec3, Vec3); 8] = [
     (Vec3::new(-20.0, 2.0, -190.0), Vec3::new(45.0, 4.0, -420.0)),
     // The boat, close.
     (Vec3::new(-74.5, 2.6, 68.0), Vec3::new(-81.5, 0.5, 63.5)),
+    // The glow, at the beginning of a game.
+    (Vec3::new(-60.0, 3.5, 12.0), Vec3::new(-40.0, 0.0, -9.0)),
 ];
 
 /// Where the colour wave starts: far out at sea, where the creature will rise.
 pub const WAVE_ORIGIN: Vec3 = Vec3::new(DEEP.x, 20.0, DEEP.z);
+
+/// Outline tag of the sea, and of what is drawn on it without an outline.
+pub const SEA_TAG: u32 = 1;
 
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SceneSystems;
@@ -60,7 +67,17 @@ impl Plugin for ScenePlugin {
             )
             .add_systems(
                 Update,
-                (boat::place, boat::draw_wakes, figure::animate)
+                (
+                    boat::place,
+                    boat::draw_wakes,
+                    figure::animate,
+                    tackle::pose,
+                    tackle::draw,
+                    water::live,
+                    water::draw,
+                    birds::fly,
+                )
+                    .chain()
                     .in_set(SceneSystems)
                     .run_if(in_state(GameState::Playing)),
             )
@@ -112,6 +129,23 @@ impl Stage<'_, '_, '_> {
         self.copy(&mesh, material, at)
     }
 
+    /// Mesh made anew at each image, in world space, given to [`shapes::redraw`].
+    /// Without a tag of its own, it has its own outline.
+    pub fn sheet(
+        &mut self,
+        material: &Handle<InkMaterial>,
+        tag: Option<u32>,
+    ) -> EntityCommands<'_> {
+        let mut shape = Shape::default();
+        shape.face(&[Vec3::ZERO; 3], Vec3::X);
+        let mut sheet = self.add(shape.mesh(), material, Transform::default());
+        sheet.insert((Visibility::Hidden, NoFrustumCulling, NotShadowCaster));
+        if let Some(tag) = tag {
+            sheet.insert(MeshTag::new(tag));
+        }
+        sheet
+    }
+
     /// Same mesh at another place: drawn together.
     fn copy(
         &mut self,
@@ -129,12 +163,14 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-struct Paints {
-    plain: Handle<InkMaterial>,
-    medium: Handle<InkMaterial>,
+pub struct Paints {
+    pub plain: Handle<InkMaterial>,
+    pub medium: Handle<InkMaterial>,
     grass: Handle<InkMaterial>,
-    glass: Handle<InkMaterial>,
-    dark: Handle<InkMaterial>,
+    pub glass: Handle<InkMaterial>,
+    pub dark: Handle<InkMaterial>,
+    /// Solid ink.
+    pub black: Handle<InkMaterial>,
 }
 
 fn spawn(
@@ -152,13 +188,13 @@ fn spawn(
         grass: paint(0.5, 0.75),
         glass: paint(0.36, 0.8),
         dark: paint(0.3, 0.7),
+        black: paint(0.0, 0.0),
     };
     let bay = &obstacles.0;
     let mut stage = Stage {
         commands,
         meshes: &mut meshes,
-        // 1 is the sea and its foam.
-        tag: 1,
+        tag: SEA_TAG,
     };
 
     let grounds = ground::grounds(bay);
@@ -175,11 +211,16 @@ fn spawn(
     let cloth = figure::Cloth {
         coat: paints.glass.clone(),
         trousers: paints.dark.clone(),
-        skin: paints.plain.clone(),
+        // In the shade of the hood.
+        skin: paints.medium.clone(),
     };
     for index in 0..view.current.players.len() {
         figure::spawn(&mut stage, &cloth, index);
+        tackle::spawn(&mut stage, &paints, index);
     }
+    water::spawn(&mut stage, &paints);
+    birds::spawn(&mut stage, &paints);
+    furniture::spawn(&mut stage, &paints, &bay.comforts);
     for state in &view.current.boats {
         boat::spawn(
             &mut stage,
@@ -304,6 +345,10 @@ fn draw_solids(stage: &mut Stage, paints: &Paints, bay: &Bay) {
                         0.0,
                     );
                 stage.add(shape.mesh(), &paints.plain, standing(solid, base));
+            }
+            SolidKind::Bench => {
+                let bench = furniture::bench(half, solid.top - solid.bottom);
+                stage.add(bench, &paints.medium, standing(solid, solid.bottom));
             }
             SolidKind::Tree => {
                 let ground = solid.bottom + 1.0;
@@ -620,11 +665,13 @@ fn draw_backdrop(stage: &mut Stage, paints: &Paints, bay: &Bay) {
             let height = random.range(45.0, 100.0) + 22.0 * row as f32;
             let x = (i as f32 - 6.0) * 40.0 + 18.0 + random.range(-9.0, 9.0);
             let z = distance + random.range(-14.0, 14.0);
+            // Hills are steep: foundations go below the lowest corner, wherever it is.
+            const DEPTH: f32 = 60.0;
             let base = bay.terrain(Vec2::new(x, z)).max(0.0) - 4.0;
             let mut tower = Shape::default();
             tower.block(
-                Vec3::new(-width / 2.0, 0.0, -width / 2.0),
-                Vec3::new(width, height, width * 0.8),
+                Vec3::new(-width / 2.0, -DEPTH, -width / 2.0),
+                Vec3::new(width, height + DEPTH, width * 0.8),
             );
             if random.unit() > 0.4 {
                 tower.block(

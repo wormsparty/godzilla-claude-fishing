@@ -23,10 +23,26 @@
   <canvas id="game"></canvas>
   <p id="start"><span>Chargement…</span></p>
   <script>
+    // Browsers keep the sound suspended until the player acts: resume it then.
+    const contexts = [];
+    for (const name of ["AudioContext", "webkitAudioContext"]) {
+      if (!window[name]) continue;
+      window[name] = new Proxy(window[name], {
+        construct(target, args) {
+          const context = new target(...args);
+          contexts.push(context);
+          return context;
+        },
+      });
+    }
+    const resume = () => contexts.forEach((c) => c.state === "suspended" && c.resume());
+    for (const event of ["pointerdown", "keydown"]) addEventListener(event, resume);
+  </script>
+  <script>
     const start = document.getElementById("start");
     addEventListener("TrunkApplicationStarted", () => {
       start.firstChild.textContent = "Cliquer pour jouer — Échap pour libérer la souris";
-      // This click also captures the mouse and, from M3 on, allows the sound to start.
+      // This click also captures the mouse and allows the sound to start.
       addEventListener("pointerdown", () => start.remove(), { once: true });
     });
     // Right click is an action of the game.

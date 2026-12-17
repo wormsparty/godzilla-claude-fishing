@@ -5,6 +5,25 @@ use std::f32::consts::{PI, TAU};
 use bevy::{asset::RenderAssetUsages, mesh::Indices, mesh::PrimitiveTopology, prelude::*};
 use render_ink::ATTRIBUTE_FLOW;
 
+/// Replaces the content of a mesh made anew at each image; hides it when there is nothing to draw.
+pub fn redraw(
+    shape: Shape,
+    mesh: &Mesh3d,
+    visibility: &mut Mut<Visibility>,
+    meshes: &mut Assets<Mesh>,
+) {
+    let shown = !shape.is_empty();
+    visibility.set_if_neq(if shown {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+    // Never empty: a mesh without vertices cannot be drawn.
+    if shown && let Some(mut mesh) = meshes.get_mut(&mesh.0) {
+        *mesh = shape.mesh();
+    }
+}
+
 /// Accumulates flat faces, then becomes a [`Mesh`].
 #[derive(Default)]
 pub struct Shape {
@@ -122,6 +141,58 @@ impl Shape {
             ],
             Vec3::X,
         )
+    }
+
+    /// Thin face seen from both sides.
+    pub fn leaf(&mut self, corners: &[Vec3], grain: Vec3) -> &mut Self {
+        let reversed: Vec<_> = corners.iter().rev().copied().collect();
+        self.face(corners, grain).face(&reversed, grain)
+    }
+
+    /// Round bar along a curve, given by its points and radii.
+    pub fn tube(&mut self, sides: u32, points: &[(Vec3, f32)]) -> &mut Self {
+        for pair in points.windows(2) {
+            let [(a, from), (b, to)] = pair else { continue };
+            let Some(axis) = (*b - *a).try_normalize() else {
+                continue;
+            };
+            let u = axis.any_orthonormal_vector();
+            let v = axis.cross(u);
+            let out = |i: u32| {
+                let (sin, cos) = (TAU * i as f32 / sides as f32).sin_cos();
+                u * cos + v * sin
+            };
+            for i in 0..sides {
+                let (p, q) = (out(i), out(i + 1));
+                self.face_towards(
+                    &[*a + p * *from, *a + q * *from, *b + q * *to, *b + p * *to],
+                    p + q,
+                    axis,
+                );
+            }
+        }
+        self
+    }
+
+    /// Small diamond: a drop of water.
+    pub fn diamond(&mut self, center: Vec3, radius: f32) -> &mut Self {
+        for x in [-1.0, 1.0] {
+            for y in [-1.5, 1.5] {
+                for z in [-1.0, 1.0] {
+                    let out = Vec3::new(x, y, z);
+                    self.face_towards(
+                        &[
+                            center + Vec3::X * x * radius,
+                            center + Vec3::Y * y * radius,
+                            center + Vec3::Z * z * radius,
+                        ],
+                        out,
+                        Vec3::Y,
+                    );
+                }
+            }
+        }
+        self
     }
 
     /// Vertical prism or cone frustum with a tilted top.

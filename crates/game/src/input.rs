@@ -42,26 +42,10 @@ struct Held<'a> {
 }
 
 impl Held<'_> {
-    fn bindings(&self, action: Action) -> impl Iterator<Item = &Binding> {
-        self.config
-            .controls
-            .bindings
-            .get(&action)
-            .into_iter()
-            .flatten()
-    }
-
     fn pressed(&self, action: Action) -> bool {
-        self.bindings(action).any(|binding| match binding {
+        self.config.bindings(action).any(|binding| match binding {
             Binding::Key(key) => self.keys.pressed(*key),
             Binding::Mouse(button) => self.mouse.pressed(*button),
-        })
-    }
-
-    fn just_pressed(&self, action: Action) -> bool {
-        self.bindings(action).any(|binding| match binding {
-            Binding::Key(key) => self.keys.just_pressed(*key),
-            Binding::Mouse(button) => self.mouse.just_pressed(*button),
         })
     }
 }
@@ -77,12 +61,7 @@ fn grab_mouse(
     let Ok(mut cursor) = window.single_mut() else {
         return;
     };
-    let held = Held {
-        config: &config,
-        keys: &keys,
-        mouse: &mouse,
-    };
-    if held.just_pressed(Action::Pause) {
+    if config.just_pressed(Action::Pause, &keys, &mouse) {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
         time.pause();

@@ -5,10 +5,11 @@ N'essaye pas de builder la variante WASM, ce sera fait par la CI.
 Jeu 3D en Rust. On pêche tranquillement dans une baie. Puis quelque chose de colossal remonte du fond.
 
 Ce fichier est à la fois la vision, le plan d'implémentation et les consignes pour l'agent qui code.
-**État (2026-12-16) : M0 et M1 terminés, M2 codé.**
+**État (2026-12-17) : M0 et M1 terminés, M2 et M3 codés.**
 - Palettes validées par l'utilisateur : Calme, Présages, et Danger en variante C (rose clair).
 - M2 : baie, ponton, port, ville, digue, phare, personnage, caméra, barque et vagues en place ; tour de la baie à pied et en barque vérifié par les tests de `sim`.
-- **Prochaine étape :** faire essayer M2 à l'utilisateur (sensation de la marche, de la barque, de la caméra), puis M3 (pêche).
+- M3 : pêche complète, 8 espèces, carnet, radio, café, banc, musique calme, bruitages, interface. Boucle vérifiée par un pêcheur simulé (`sim/tests/fishing.rs`).
+- **Prochaine étape :** faire essayer M2 et M3 à l'utilisateur (marche, barque, caméra, pêche, **et surtout le son, que l'agent ne peut pas écouter**), vérifier la version web construite par la CI, puis M4 (monstre).
 - Dépôt git local, branche `main`. Ne committer que sur demande.
 
 ---
@@ -230,6 +231,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p game -- --view 0 --palette danger --shot out.png   # point de vue fixe, sans fenêtre
 PATH=$PWD/.tools/bin:$PATH trunk serve web/index.html           # version web de développement (WebGL2)
 cargo run -p sim --example outing -- captures/outing.ron          # replay : ponton, embarquement, sortie en barque
+cargo run -p sim --example fishing -- captures/fishing.ron 3 4    # replay : banc, radio, café, pêche (minutes, graine, `boat`)
+cargo run -p game -- --replay captures/fishing.ron --from 4000 --shot out.png --shot-tick 4100   # capture sans relire tout le replay
+cargo run --release -p music                        # recompose assets/audio (demande ffmpeg)
 tools/web_check/run.sh dist/web "?view=3" captures/web.png 8     # essai dans Firefox sans fenêtre
 web/build.sh                                        # version web finale, WebGPU + WebGL2, dans dist/web
 ```
@@ -284,3 +288,22 @@ Prises pendant M2 (2026-12-16) :
 - Pas encore d'indication à l'écran (« E pour embarquer ») : l'interface et le fichier de traduction arrivent avec M3.
 
 Mesures de M2 : 2 à 3,3 ms par image en 1440p sur la RTX 4060 Ti ; web 7,6 Mo (WebGL2) et 6,9 Mo (WebGPU) compressés ; 60 images/s dans Firefox en 720p. Écart entre la coque et l'eau : 2,2 cm au plus à l'amarrage.
+
+Prises pendant M3 (2026-12-17) :
+- **Le passage à l'acte 2 n'est pas encore déclenché** (3 prises et 4 min, ou 8 min) : il n'y aurait rien à montrer avant M5.
+- **Ferrer, mouliner et lancer sont le même bouton** (clic gauche) : un appui bref ferre, un appui tenu mouline. Se déplacer suffit pour se lever du banc.
+- **Les bancs de poissons sont simulés** (`Shoals`) ; ombres, ronds et mouettes les montrent. Deux bancs suivent la lueur (`sim::glow`), une tache claire qui respire sous la surface et erre dans la baie : c'est le leurre du monstre, jamais expliqué. Les deux espèces brûlées n'apparaissent qu'après quelques prises, plus souvent près d'elle.
+- **Aucun combat sans fin :** un poisson épuisé contourne les obstacles, puis est hissé s'il reste bloqué.
+- **Le thème calme est décrit en degrés de gamme** (`tools/music/src/theme.rs`), pour être repris en mineur à M5. 3 pistes de 80 s ; la radio du ponton le remplace à proximité. Fichiers `.ogg` versionnés : la CI ne lance pas `music`.
+- **Volumes et panoramique calculés par le jeu** (`audio.rs`), sans module spatial. Le retard des sons lointains viendra avec le monstre.
+- **Interface dans les 4 couleurs de la palette**, police Cantarell réduite aux caractères français. Textes dans `assets/text/fr.ron`, réglages dans `config/ui.ron` (jauge de tension, aides) et `config/audio.ron`.
+- **Les replays antérieurs à M3 ne se lisent plus** (configuration et état changés).
+
+Mesures de M3 : 4 ms par image en 1440p sur la RTX 4060 Ti, simulation comprise ; `assets/` pèse 3 Mo. Un pêcheur parfait prend environ 12 poissons en 10 min. Version web non construite ni essayée localement.
+
+Après le premier essai de l'utilisateur (2026-12-17) :
+- **Pendant la pêche, l'eau n'a aucune tache sombre** (`shelter.w` de la mer), seulement des reflets clairs : ce qui est sombre dans l'eau est un poisson. Les taches reviennent dès l'acte 2. À l'écran, dire « les poissons », jamais « les ombres noires ».
+- **Rien ne mord sans banc à moins de 12 m du bouchon.** Un banc à portée vient vers l'appât ; ailleurs, un message le dit. Un cercle montre où tombera le bouchon, et la caméra se dégage pendant la visée.
+- **Prise en main du combat :** 3 s sans risque après le ferrage, puis 1,6 s d'alerte « Relâcher ! » avant la casse ; les 3 premiers poissons tirent moins fort (`ease`). Garder le bouton enfoncé casse encore environ une fois sur deux ensuite.
+- La canne au repos est tenue en main, sur l'épaule. Les tours du fond ont des fondations jusque sous la pente.
+- **Bouger l'appât (clic droit) est utile, pas obligatoire :** ça mord de toute façon, plus vite si on l'anime (`tug_gain`). Le rappel revient à chaque attente dès que l'appât reste immobile.

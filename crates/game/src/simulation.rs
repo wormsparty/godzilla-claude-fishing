@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use bevy::prelude::*;
+use sim::FishingConfig;
 use sim::{
     BoatId, BoatState, PlayerState, Replay, ReplayRecorder, SeaConfig, SeaFrame, Sim, SimEvent,
     SimSetup, Snapshot, TICK_RATE,
@@ -24,6 +25,7 @@ pub struct View {
     pub current: Snapshot,
     /// Waves of the running game, which a replay may have brought.
     waves: SeaConfig,
+    pub fishing: FishingConfig,
 }
 
 impl View {
@@ -34,13 +36,14 @@ impl View {
             self.current.players.get(index)?,
         );
         Some(PlayerState {
-            id: b.id,
             position: a.position.lerp(b.position, fraction),
             velocity: a.velocity.lerp(b.velocity, fraction),
             yaw: Rot2::radians(a.yaw)
                 .slerp(Rot2::radians(b.yaw), fraction)
                 .as_radians(),
-            aboard: b.aboard,
+            rod: a.rod.lerp(b.rod, fraction),
+            sip: a.sip + (b.sip - a.sip).min(0.0) * fraction,
+            ..*b
         })
     }
 
@@ -108,8 +111,9 @@ fn start(
     playback: Option<Res<Playback>>,
     mut local: ResMut<LocalPlayer>,
     mut time: ResMut<Time<Virtual>>,
+    mut events: MessageWriter<Happened>,
 ) {
-    let setup = playback.map_or_else(
+    let setup = playback.as_ref().map_or_else(
         || SimSetup {
             seed: options.seed,
             act: options.act,
@@ -119,15 +123,29 @@ fn start(
         |playback| playback.0.setup.clone(),
     );
     let mut sim = Sim::new(&setup);
+    if let Some(playback) = &playback {
+        while sim.tick() < options.from.min(playback.0.ticks) {
+            let commands = playback.0.commands_at(sim.tick() + 1);
+            if let Some(command) = commands.iter().find(|c| c.player == local.id) {
+                local.command = *command;
+            }
+            // Palettes follow the acts; the rest is past.
+            let acts = |event: &SimEvent| matches!(event, SimEvent::ActStarted(_));
+            events.write_batch(sim.step(&commands).into_iter().filter(acts).map(Happened));
+        }
+    }
     let snapshot = sim.snapshot();
     // First look: where the body faces.
-    if let Some(player) = snapshot.players.get(usize::from(local.id.0)) {
+    if let Some(player) = snapshot.players.get(usize::from(local.id.0))
+        && snapshot.tick == 0
+    {
         local.command.yaw = player.yaw;
     }
     commands.insert_resource(View {
         previous: snapshot.clone(),
         current: snapshot,
         waves: setup.config.sea.clone(),
+        fishing: setup.config.fishing.clone(),
     });
     commands.insert_resource(Runner {
         sim,
@@ -164,16 +182,23 @@ fn step(
 
     // Aboard, the look turns with the boat.
     let index = usize::from(player.id.0);
+    let boat = |snapshot: &Snapshot| {
+        let id = snapshot.players.get(index)?.aboard?.boat;
+        snapshot.boats.iter().find(|boat| boat.id == id).copied()
+    };
     if playback.is_none()
-        && let (Some(a), Some(b)) = (
-            view.previous.players.get(index),
-            view.current.players.get(index),
-        )
-        && a.aboard.is_some()
-        && a.aboard == b.aboard
+        && let (Some(a), Some(b)) = (boat(&view.previous), boat(&view.current))
+        && a.id == b.id
     {
-        player.command.yaw += Rot2::radians(b.yaw - a.yaw).as_radians();
+        let turn = heading(b.rotation) - heading(a.rotation);
+        player.command.yaw += Rot2::radians(turn).as_radians();
     }
+}
+
+/// Where the bow points, around +Y.
+pub fn heading(rotation: Quat) -> f32 {
+    let bow = rotation * Vec3::NEG_Z;
+    f32::atan2(-bow.x, -bow.z)
 }
 
 /// Applies edits of `sim.ron` to the running game, unless they would falsify a replay.
@@ -186,6 +211,7 @@ fn retune(
     if playback.is_none() && runner.recorder.is_none() {
         runner.sim.set_config(config.sim.clone());
         view.waves = config.sim.sea.clone();
+        view.fishing = config.sim.fishing.clone();
     }
 }
 

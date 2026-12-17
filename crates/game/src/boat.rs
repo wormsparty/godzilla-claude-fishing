@@ -2,13 +2,15 @@
 
 use std::collections::VecDeque;
 
-use bevy::{
-    camera::visibility::NoFrustumCulling, light::NotShadowCaster, mesh::MeshTag, prelude::*,
-};
+use bevy::prelude::*;
 use render_ink::InkMaterial;
 use sim::{BoatId, SeaFrame};
 
-use crate::{scene::Stage, shapes::Shape, simulation::View};
+use crate::{
+    scene::{SEA_TAG, Stage},
+    shapes::{Shape, redraw},
+    simulation::View,
+};
 
 /// Hull sections from bow to stern: z, half beam at the bottom and at the top, heights of both.
 const SECTIONS: [(f32, f32, f32, f32, f32); 6] = [
@@ -199,21 +201,11 @@ pub struct Wake {
 }
 
 pub fn spawn_wake(stage: &mut Stage, foam: &Handle<InkMaterial>, boat: BoatId) {
-    // Never empty: a mesh without vertices cannot be drawn.
-    let mut shape = Shape::default();
-    shape.face(&[Vec3::ZERO; 3], Vec3::X);
-    stage.add(shape.mesh(), foam, Transform::default()).insert((
-        Wake {
-            boat,
-            trail: VecDeque::new(),
-            rank: 0,
-        },
-        Visibility::Hidden,
-        NoFrustumCulling,
-        NotShadowCaster,
-        // Same tag as the sea: foam has no outline.
-        MeshTag::new(1),
-    ));
+    stage.sheet(foam, Some(SEA_TAG)).insert(Wake {
+        boat,
+        trail: VecDeque::new(),
+        rank: 0,
+    });
 }
 
 pub fn draw_wakes(
@@ -255,15 +247,7 @@ pub fn draw_wakes(
         }
 
         let shape = foam_shape(&wake.trail, &view.sea(fraction));
-        let shown = !shape.is_empty();
-        visibility.set_if_neq(if shown {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-        if shown && let Some(mut mesh) = meshes.get_mut(&mesh.0) {
-            *mesh = shape.mesh();
-        }
+        redraw(shape, mesh, &mut visibility, &mut meshes);
     }
 }
 

@@ -195,7 +195,7 @@ pub fn spawn_sea(
         SeaSurface,
         Mesh3d(meshes.add(sea_grid())),
         MeshMaterial3d(materials.add(SeaMaterial::default())),
-        MeshTag::new(1),
+        MeshTag::new(crate::scene::SEA_TAG),
         NoFrustumCulling,
         NotShadowCaster,
     ));
@@ -228,7 +228,14 @@ pub fn move_sea(
     transform.translation = Vec3::new((at.x * 2.0).round() / 2.0, 0.0, (at.z * 2.0).round() / 2.0);
     if let Some(mut material) = materials.get_mut(&material.0) {
         let frame = view.sea(fixed.overstep_fraction());
-        material.sea = sea_uniform(&frame, style.drawing_clock(&time));
+        let mut sea = sea_uniform(&frame, style.drawing_clock(&time));
+        // While one fishes, what is dark in the water is a fish.
+        sea.shelter.w = if view.current.act.act == sim::Act::Calm {
+            0.0
+        } else {
+            1.0
+        };
+        material.sea = sea;
     }
 }
 

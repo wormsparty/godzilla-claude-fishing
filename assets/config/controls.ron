@@ -11,6 +11,7 @@
         Interact: [Key(KeyE)],
         Primary: [Mouse(Left)],
         Secondary: [Mouse(Right)],
+        Notebook: [Key(Tab)],
         Pause: [Key(Escape)],
     },
 )

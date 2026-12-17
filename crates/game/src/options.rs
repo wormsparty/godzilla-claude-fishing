@@ -14,9 +14,11 @@ Options:
   --palette NAME     calm, omens or danger, instead of the act's palette
   --wave NAME        send the colour wave towards this palette at the first tick
   --view N           fixed viewpoint instead of the camera following the player
+  --notebook on      open the notebook
   --orbit DEGREES    turn the fixed viewpoint, in degrees per second
   --record FILE      write a replay of the game when leaving
   --replay FILE      play a replay
+  --from N           skip the replay to tick N, without drawing
   --shot FILE.png    render without a window, save an image and quit
   --shot-tick N      tick of the (first) image; end of the replay or 60 by default
   --shot-count N     number of images, numbered when more than one
@@ -31,8 +33,10 @@ pub struct Options {
     pub wave: Option<PaletteName>,
     pub view: Option<usize>,
     pub orbit: f32,
+    pub notebook: bool,
     pub record: Option<PathBuf>,
     pub replay: Option<PathBuf>,
+    pub from: u64,
     pub shot: Option<PathBuf>,
     pub shot_tick: Option<u64>,
     pub shot_count: u64,
@@ -49,8 +53,10 @@ impl Default for Options {
             wave: None,
             view: None,
             orbit: 0.0,
+            notebook: false,
             record: None,
             replay: None,
+            from: 0,
             shot: None,
             shot_tick: None,
             shot_count: 1,
@@ -89,8 +95,10 @@ impl Options {
                         .filter(|degrees: &f32| degrees.is_finite())
                         .ok_or_else(invalid)?;
                 }
+                "--notebook" => options.notebook = value == "on",
                 "--record" => options.record = Some(value.into()),
                 "--replay" => options.replay = Some(value.into()),
+                "--from" => options.from = number()?,
                 "--shot" => options.shot = Some(value.into()),
                 "--shot-tick" => options.shot_tick = Some(number()?),
                 "--shot-count" => options.shot_count = number()?.max(1),

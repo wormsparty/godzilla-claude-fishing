@@ -2,12 +2,14 @@
 
 use bevy::prelude::*;
 use render_ink::InkMaterial;
+use sim::Rod;
 use std::f32::consts::FRAC_PI_2;
 
 use crate::{
+    furniture,
     scene::Stage,
     shapes::{self, Shape},
-    simulation::View,
+    simulation::{View, heading},
 };
 
 const HIP: f32 = 0.84;
@@ -18,7 +20,7 @@ const SEATED: f32 = 0.42;
 /// Figure of the player at this index of the snapshots.
 #[derive(Component)]
 pub struct Figure {
-    index: usize,
+    pub index: usize,
     /// Position in the walk cycle, in radians.
     phase: f32,
     /// 0 standing, 1 seated.
@@ -30,6 +32,15 @@ pub enum Limb {
     Leg(f32),
     Arm(f32),
 }
+
+/// Cup of coffee in the left hand.
+#[derive(Component)]
+pub struct Cup;
+
+/// Pitch of the right arm when the rod rests on the shoulder.
+const CARRY: f32 = 0.55;
+/// Left arm when drinking: raised, then turned inwards.
+const SIP: (f32, f32) = (1.95, 0.32);
 
 pub struct Cloth {
     pub coat: Handle<InkMaterial>,
@@ -128,13 +139,24 @@ pub fn spawn(stage: &mut Stage, cloth: &Cloth, index: usize) {
                 ring(0.0, 0.03, 0.0, 0.035, 0.04),
             ],
         );
-        stage
+        let arm = stage
             .add(
                 arm.mesh(),
                 &cloth.coat,
                 Transform::from_xyz(side * 0.205, SHOULDER - 0.05, 0.0),
             )
-            .insert((ChildOf(root), Limb::Arm(side)));
+            .insert((ChildOf(root), Limb::Arm(side)))
+            .id();
+        if side < 0.0 {
+            // Upright when the arm is raised to the mouth.
+            let at =
+                Transform::from_xyz(0.02, -0.60, 0.05).with_rotation(Quat::from_rotation_x(-SIP.0));
+            stage.add(furniture::cup(), &cloth.skin, at).insert((
+                ChildOf(arm),
+                Cup,
+                Visibility::Hidden,
+            ));
+        }
     }
 }
 
@@ -144,6 +166,7 @@ pub fn animate(
     view: Res<View>,
     mut figures: Query<(&mut Figure, &mut Transform, &Children), Without<Limb>>,
     mut limbs: Query<(&Limb, &mut Transform)>,
+    mut cups: Query<(&Cup, &ChildOf, &mut Visibility)>,
 ) {
     let fraction = fixed.overstep_fraction();
     let dt = time.delta_secs();
@@ -151,7 +174,10 @@ pub fn animate(
         let Some(player) = view.player(figure.index, fraction) else {
             continue;
         };
-        let target = f32::from(u8::from(player.aboard.is_some()));
+        // One stands up to show a catch.
+        let showing = matches!(player.rod, Rod::Showing { .. });
+        let on_seat = player.aboard.is_some() || player.seat.is_some();
+        let target = f32::from(u8::from(on_seat && !showing));
         figure.seated += (target - figure.seated) * (dt * 9.0).min(1.0);
         let seated = figure.seated;
 
@@ -161,13 +187,30 @@ pub fn animate(
         if let Some(aboard) = player.aboard
             && let Some(boat) = view.boat(aboard.boat, fraction)
         {
-            transform.rotation = boat.rotation;
-            at_tiller = aboard.seat == 0;
+            let turn = player.yaw - heading(boat.rotation);
+            transform.rotation = boat.rotation * Quat::from_rotation_y(turn);
+            at_tiller = aboard.seat == 0 && player.rod.is_idle();
         }
         let down = transform.rotation * Vec3::Y * (SEATED * seated);
         transform.translation -= down;
 
-        let speed = if player.aboard.is_some() {
+        // The cup goes up and down.
+        let sip = if player.sip > 0.0 {
+            (player.sip * 1.5).sin().max(0.0).sqrt()
+        } else {
+            0.0
+        };
+        for (_, arm, mut visibility) in &mut cups {
+            if children.contains(&arm.parent()) {
+                visibility.set_if_neq(if player.sip > 0.0 {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
+            }
+        }
+
+        let speed = if on_seat {
             0.0
         } else {
             player.velocity.with_y(0.0).length()
@@ -196,7 +239,39 @@ pub fn animate(
                     Quat::from_rotation_x(0.75) * Quat::from_rotation_z(-side * 0.12),
                 ),
             };
-            transform.rotation = standing.slerp(sitting, seated);
+            let idle = standing.slerp(sitting, seated);
+            let inwards = |pitch: f32, side: f32, turn: f32| {
+                Quat::from_rotation_x(pitch) * Quat::from_rotation_z(-side * turn)
+            };
+            let busy = match *limb {
+                Limb::Arm(side) if showing => Some(inwards(1.2, side, 0.12)),
+                // Carries the rod, without swinging.
+                Limb::Arm(side) if side > 0.0 && player.rod.is_idle() && !at_tiller => {
+                    Some(inwards(CARRY, side, 0.0))
+                }
+                Limb::Arm(side) if side < 0.0 && player.sip > 0.0 => {
+                    Some(inwards(0.9 + (SIP.0 - 0.9) * sip, side, SIP.1))
+                }
+                Limb::Arm(side) if !player.rod.is_idle() => Some(match player.rod {
+                    Rod::Charging { power } => inwards(0.9 + 0.5 * power, side, 0.05),
+                    // The left hand is on the reel.
+                    Rod::Fighting(_) => inwards(1.05, side, if side < 0.0 { 0.45 } else { 0.1 }),
+                    _ => inwards(0.9, side, if side < 0.0 { 0.5 } else { 0.0 }),
+                }),
+                _ => None,
+            };
+            match busy {
+                Some(busy) => {
+                    let share = (dt * 12.0).min(1.0);
+                    transform.rotation = transform.rotation.slerp(busy, share);
+                }
+                None => {
+                    // Back to walking without a jump, then without any lag.
+                    let gap = transform.rotation.angle_between(idle);
+                    let share = if gap > 0.5 { (dt * 10.0).min(1.0) } else { 1.0 };
+                    transform.rotation = transform.rotation.slerp(idle, share);
+                }
+            }
         }
     }
 }

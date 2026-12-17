@@ -1,6 +1,7 @@
 use bevy_math::Vec2;
 use sim::{
-    Act, Buttons, PlayerCommand, PlayerId, Replay, ReplayRecorder, Sim, SimEvent, SimRng, Snapshot,
+    Act, Buttons, PlayerCommand, PlayerId, PlayerState, Replay, ReplayRecorder, Sim, SimEvent,
+    SimRng, Snapshot,
 };
 
 mod common;
@@ -25,6 +26,8 @@ fn play(players: u8, ticks: u32) -> (Replay, Snapshot) {
                 command.yaw = input.range(-7.0, 7.0);
                 command.buttons.set(Buttons::RUN, input.unit() > 0.5);
                 command.buttons.set(Buttons::INTERACT, input.unit() > 0.5);
+                command.buttons.set(Buttons::PRIMARY, input.unit() > 0.5);
+                command.buttons.set(Buttons::SECONDARY, input.unit() > 0.8);
             }
         }
         sim.step(&commands);
@@ -62,7 +65,12 @@ fn players_only_obey_their_own_commands() {
         }]);
     }
     let after = sim.snapshot();
-    assert_eq!(after.players[0], before.players[0]);
+    // Tranquillity comes by itself to those who do nothing.
+    let still = PlayerState {
+        calm: before.players[0].calm,
+        ..after.players[0]
+    };
+    assert_eq!(still, before.players[0]);
     // Yaw zero walks along -Z.
     assert!(after.players[1].position.z < before.players[1].position.z - 1.0);
 }

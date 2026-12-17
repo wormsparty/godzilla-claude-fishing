@@ -1,12 +1,15 @@
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
+use crate::Species;
+
 /// Tunable rules, read from `assets/config/sim.ron` and stored in replays.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimConfig {
     pub player: PlayerConfig,
     pub boat: BoatConfig,
     pub sea: SeaConfig,
+    pub fishing: FishingConfig,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,6 +41,57 @@ pub struct BoatConfig {
     pub turn_rate: f32,
     /// From how far one can board or leave, in metres.
     pub reach: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FishingConfig {
+    /// Time to reach full power, in seconds.
+    pub charge_seconds: f32,
+    /// Shortest and longest casts, in metres.
+    pub cast: (f32, f32),
+    /// Length of line that can be out, in metres.
+    pub line_max: f32,
+    /// Shortest and longest waits for a fish, in seconds.
+    pub wait: (f32, f32),
+    /// Seconds saved by a well-timed pull on the bait.
+    pub tug_gain: f32,
+    /// Time to strike once the float is under, in seconds.
+    pub bite_window: f32,
+    /// Seconds without a move to reach complete tranquillity.
+    pub calm_seconds: f32,
+    /// m/s
+    pub reel_speed: f32,
+    /// Tension added by reeling in. The line breaks above 1.
+    pub reel_tension: f32,
+    /// How long the line holds above its limit, in seconds.
+    pub break_seconds: f32,
+    /// Below this tension, the hook comes loose.
+    pub slack_tension: f32,
+    pub slack_seconds: f32,
+    /// Strength of the first fish of a game, as a share of the usual one: time to learn.
+    pub ease: Vec<f32>,
+    /// How long a catch is shown, in seconds.
+    pub show_seconds: f32,
+    pub species: Vec<SpeciesConfig>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpeciesConfig {
+    pub species: Species,
+    /// How common it is, relative to others.
+    pub weight: f32,
+    /// Smallest and largest, in centimetres.
+    pub length: (f32, f32),
+    /// Tension it can put on the line.
+    pub strength: f32,
+    /// Seconds before it tires.
+    pub stamina: f32,
+    /// Where it lives, in metres under the surface.
+    pub depth: (f32, f32),
+    /// How much tranquillity attracts it.
+    pub calm: f32,
+    /// Catches needed before it shows up.
+    pub after: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

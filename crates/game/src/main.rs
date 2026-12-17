@@ -1,9 +1,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod audio;
+mod birds;
 mod boat;
 mod camera;
 mod config;
 mod figure;
+mod fish;
+mod furniture;
 mod ground;
 mod input;
 mod mood;
@@ -12,6 +16,9 @@ mod scene;
 mod shapes;
 mod shot;
 mod simulation;
+mod tackle;
+mod ui;
+mod water;
 
 use bevy::{prelude::*, render::RenderPlugin, window::ExitCondition, winit::WinitPlugin};
 use options::Options;
@@ -81,12 +88,15 @@ fn main() -> AppExit {
             mood::MoodPlugin,
             scene::ScenePlugin,
             camera::CameraPlugin,
+            ui::UiPlugin,
         ));
     if let Some(replay) = playback {
         app.insert_resource(simulation::Playback(replay));
     }
     if capture {
         app.add_plugins(shot::ShotPlugin);
+    } else {
+        app.add_plugins(audio::SoundPlugin);
     }
     app.run()
 }

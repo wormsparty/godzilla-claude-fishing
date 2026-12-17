@@ -49,6 +49,7 @@ pub enum SolidKind {
     Shed,
     Tank,
     Crate,
+    Bench,
     Tree,
     Rock { seed: u64 },
 }
@@ -129,6 +130,18 @@ impl Solid {
 #[derive(Resource, Clone, Debug)]
 pub struct Bay {
     pub solids: Vec<Solid>,
+    pub comforts: Comforts,
+}
+
+/// What makes waiting pleasant, at the end of the pier.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Comforts {
+    /// Feet of those seated on the bench.
+    pub seats: [Vec3; 2],
+    /// Heading of the bench.
+    pub yaw: f32,
+    pub radio: Vec3,
+    pub coffee: Vec3,
 }
 
 impl Default for Bay {
@@ -139,7 +152,10 @@ impl Default for Bay {
 
 impl Bay {
     pub fn new() -> Self {
-        let mut bay = Self { solids: Vec::new() };
+        let mut bay = Self {
+            solids: Vec::new(),
+            comforts: Comforts::default(),
+        };
         bay.build_shore();
         bay.build_town();
         bay.build_port();
@@ -194,6 +210,8 @@ impl Bay {
             PIER_TOP,
         );
 
+        self.furnish(along);
+
         for pair in BREAKWATER.windows(2) {
             self.span(
                 SolidKind::Breakwater,
@@ -227,6 +245,37 @@ impl Bay {
             BREAKWATER_TOP + 0.3,
         );
         self.disc(SolidKind::Lighthouse, end, 3.4, 0.0, BREAKWATER_TOP + 30.3);
+    }
+
+    /// Bench facing the sea, a crate on each side: radio on the right, coffee on the left.
+    fn furnish(&mut self, along: Vec2) {
+        let side = Vec2::new(-along.y, along.x);
+        let yaw = ops::atan2(-along.x, -along.y);
+        let at = |x: f32, z: f32| PIER.1 + along * z + side * x;
+        let mut stand = |kind, center, half: Vec2, height: f32| {
+            self.solids.push(Solid {
+                kind,
+                footprint: Footprint::Box(half),
+                center,
+                yaw,
+                bottom: PIER_TOP,
+                top: PIER_TOP + height,
+            });
+        };
+        // Just too high to be climbed.
+        stand(SolidKind::Bench, at(-1.4, 3.0), Vec2::new(0.8, 0.2), 0.52);
+        stand(SolidKind::Crate, at(-0.15, 3.0), Vec2::new(0.3, 0.24), 0.56);
+        stand(SolidKind::Crate, at(-2.6, 3.0), Vec2::new(0.24, 0.24), 0.54);
+        let above = |x: f32, height: f32| {
+            let flat = at(x, 3.0);
+            Vec3::new(flat.x, PIER_TOP + height, flat.y)
+        };
+        self.comforts = Comforts {
+            seats: [above(-1.75, 0.0), above(-1.05, 0.0)],
+            yaw,
+            radio: above(-0.15, 0.56),
+            coffee: above(-2.6, 0.54),
+        };
     }
 
     fn build_town(&mut self) {
@@ -367,6 +416,15 @@ impl Bay {
             .filter(|solid| solid.top <= feet + step && solid.contains(at))
             .map(|solid| solid.top)
             .fold(terrain(at), f32::max)
+    }
+
+    /// Water deep enough for a fish, with nothing built on it.
+    pub fn is_water(&self, at: Vec2, level: f32) -> bool {
+        terrain(at) < level - 0.35
+            && !self
+                .solids
+                .iter()
+                .any(|solid| solid.top > level - 0.2 && solid.bottom < level && solid.contains(at))
     }
 
     /// Moves a disc out of everything standing between these two heights.

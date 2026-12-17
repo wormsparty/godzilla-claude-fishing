@@ -87,7 +87,7 @@ impl InkPalette {
     }
 
     /// Plain colours on screen, as if any wave had finished.
-    fn shown(&self) -> Colors {
+    pub fn shown(&self) -> Colors {
         match self.transition {
             Some((Transition::Fade { seconds }, elapsed)) => {
                 self.from.lerp(self.to, progress(elapsed, seconds))

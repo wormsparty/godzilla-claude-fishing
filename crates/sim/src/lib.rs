@@ -9,6 +9,7 @@ mod boat;
 mod command;
 mod config;
 mod event;
+mod fishing;
 mod player;
 mod replay;
 mod rng;
@@ -19,9 +20,12 @@ pub use act::{Act, ActState};
 pub use bay::Bay;
 pub use boat::{BoatId, SEATS};
 pub use command::{Buttons, PlayerCommand, PlayerId};
-pub use config::{BoatConfig, PlayerConfig, SeaConfig, SimConfig, WaveConfig};
+pub use config::{
+    BoatConfig, FishingConfig, PlayerConfig, SeaConfig, SimConfig, SpeciesConfig, WaveConfig,
+};
 pub use event::SimEvent;
-pub use player::Aboard;
+pub use fishing::{Catch, Fight, Lure, Rod, Shoal, Species, aim, glow};
+pub use player::{Aboard, Offer, STATIONS};
 pub use replay::{Replay, ReplayRecorder};
 pub use rng::SimRng;
 pub use sea::{MAX_SHOCKS, MAX_WAVES, SeaFrame, SeaState, Shock};

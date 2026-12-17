@@ -3,10 +3,11 @@ use bevy_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Aboard, Act, ActState, Bay, BoatId, PlayerCommand, PlayerId, SeaState, SimConfig, SimEvent,
-    SimRng,
+    Aboard, Act, ActState, Bay, BoatId, Catch, Offer, PlayerCommand, PlayerId, Rod, SeaState,
+    Shoal, SimConfig, SimEvent, SimRng,
     boat::{self, Boat},
-    player::{self, Body, Commands, Player},
+    fishing::{self, Angler, Notebook, Shoals},
+    player::{self, Body, Commands, Player, Radio},
 };
 
 /// Everything needed to start a game: two sims with the same setup and commands stay identical.
@@ -34,6 +35,15 @@ pub struct PlayerState {
     pub velocity: Vec3,
     pub yaw: f32,
     pub aboard: Option<Aboard>,
+    /// Place on the bench of the pier.
+    pub seat: Option<u8>,
+    pub rod: Rod,
+    /// What the interaction button would do.
+    pub offer: Option<Offer>,
+    /// Seconds before the cup is put down.
+    pub sip: f32,
+    /// Tranquillity, 0 to 1.
+    pub calm: f32,
 }
 
 /// State of one boat, as seen from outside. -Z is the bow; the origin is at the waterline.
@@ -57,6 +67,10 @@ pub struct Snapshot {
     pub sea: SeaState,
     pub players: Vec<PlayerState>,
     pub boats: Vec<BoatState>,
+    pub shoals: Vec<Shoal>,
+    pub notebook: Vec<Catch>,
+    /// Station of the radio on the pier; 0 is silence.
+    pub radio: u8,
 }
 
 /// The simulation, in its own ECS world so that presentation code cannot write to it.
@@ -70,7 +84,11 @@ impl Sim {
     pub fn new(setup: &SimSetup) -> Self {
         let mut world = World::new();
         world.insert_resource(setup.config.clone());
-        world.insert_resource(SimRng::new(setup.seed));
+        let mut random = SimRng::new(setup.seed);
+        world.insert_resource(Shoals::new(&mut random));
+        world.insert_resource(random);
+        world.init_resource::<Notebook>();
+        world.init_resource::<Radio>();
         world.insert_resource(ActState {
             act: setup.act,
             since_tick: 0,
@@ -87,8 +105,9 @@ impl Sim {
             world.spawn((
                 Player {
                     id: PlayerId(index),
-                    held: Default::default(),
+                    ..Default::default()
                 },
+                Angler::default(),
                 Body {
                     position,
                     yaw,
@@ -108,6 +127,8 @@ impl Sim {
                 player::walk,
                 boat::sail,
                 player::ride,
+                fishing::swim,
+                fishing::fish,
             )
                 .chain(),
         );
@@ -142,14 +163,19 @@ impl Sim {
     pub fn snapshot(&mut self) -> Snapshot {
         let mut players: Vec<_> = self
             .world
-            .query::<(&Player, &Body, Option<&Aboard>)>()
+            .query::<(&Player, &Body, &Angler, Option<&Aboard>)>()
             .iter(&self.world)
-            .map(|(player, body, aboard)| PlayerState {
+            .map(|(player, body, angler, aboard)| PlayerState {
                 id: player.id,
                 position: body.position,
                 velocity: body.velocity,
                 yaw: body.yaw,
                 aboard: aboard.copied(),
+                seat: player.seat,
+                rod: angler.rod,
+                offer: player.offer,
+                sip: player.sip,
+                calm: angler.calm,
             })
             .collect();
         players.sort_by_key(|player| player.id);
@@ -174,6 +200,9 @@ impl Sim {
             sea: self.world.resource::<SeaState>().clone(),
             players,
             boats,
+            shoals: self.world.resource::<Shoals>().0.clone(),
+            notebook: self.world.resource::<Notebook>().0.clone(),
+            radio: self.world.resource::<Radio>().0,
         }
     }
 }

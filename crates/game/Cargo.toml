@@ -14,11 +14,15 @@ sim.workspace = true
 render_ink.workspace = true
 serde.workspace = true
 ron.workspace = true
+bevy_kira_audio = { version = "0.27.1", default-features = false, features = ["ogg"] }
 bevy = { workspace = true, features = [
     "default_app",
     "std",
     "bevy_winit",
     "3d_bevy_render",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_render",
     "keyboard",
     "mouse",
     "serialize",

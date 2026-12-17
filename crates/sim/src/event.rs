@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Act, BoatId, PlayerId};
+use crate::{Act, BoatId, PlayerId, Species};
 
 /// Something that happened during a tick, for rendering, sound and camera.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -10,4 +10,32 @@ pub enum SimEvent {
     Interacted(PlayerId),
     Boarded(PlayerId, BoatId),
     Landed(PlayerId, BoatId),
+    Sat(PlayerId),
+    Stood(PlayerId),
+    Sipped(PlayerId),
+    /// New station; 0 is silence.
+    RadioTuned(PlayerId, u8),
+    Cast(PlayerId),
+    FloatLanded(PlayerId),
+    /// The line is in, or fell on land.
+    Retrieved(PlayerId),
+    /// A small pull on the bait.
+    Tugged(PlayerId),
+    /// A false touch: the float shivers.
+    Nibbled(PlayerId),
+    /// The float goes under.
+    Bit(PlayerId),
+    /// The bite was not answered in time.
+    MissedBite(PlayerId),
+    /// Pulled too early or too often.
+    Spooked(PlayerId),
+    Hooked(PlayerId),
+    LineBroke(PlayerId),
+    Unhooked(PlayerId),
+    Caught {
+        player: PlayerId,
+        species: Species,
+        /// In centimetres.
+        length: f32,
+    },
 }

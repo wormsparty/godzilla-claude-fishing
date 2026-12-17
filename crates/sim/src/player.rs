@@ -6,10 +6,11 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
 use crate::{
-    Bay, BoatId, Buttons, PlayerCommand, PlayerId, SimConfig, SimEvent, TICK_SECONDS,
+    Bay, BoatId, Buttons, PlayerCommand, PlayerId, Rod, SimConfig, SimEvent, TICK_SECONDS,
     bay::{WADING, around},
     boat::{Boat, SEATS},
-    world::Events,
+    fishing::Angler,
+    world::{Events, Tick},
 };
 
 const RADIUS: f32 = 0.3;
@@ -21,11 +22,44 @@ const CLIMB_SPEED: f32 = 3.5;
 /// Steepest natural slope one can climb: rise over run.
 const SLOPE: f32 = 0.85;
 const GRAVITY: f32 = 9.81;
+/// From how far one can sit, pour coffee or tune the radio, in metres.
+const ARM: f32 = 1.9;
+/// Largest angle between the look and the thing to use, in radians.
+const GLANCE: f32 = 1.1;
+/// Seconds a cup of coffee lasts.
+const CUP: f32 = 7.0;
+/// Tranquillity brought by a cup of coffee.
+const COMFORT: f32 = 0.15;
+/// Stations of the radio, silence included.
+pub const STATIONS: u8 = 4;
+/// Looking for a landing place is slow: ticks between two searches.
+const OFFER_EVERY: u64 = 8;
 
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, Default)]
 pub(crate) struct Player {
     pub id: PlayerId,
     pub held: Buttons,
+    /// Place on the bench of the pier.
+    pub seat: Option<u8>,
+    /// Seconds before the cup is put down.
+    pub sip: f32,
+    /// What the interaction button would do.
+    pub offer: Option<Offer>,
+}
+
+/// Station of the radio on the pier; 0 is silence.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub(crate) struct Radio(pub u8);
+
+/// What the interaction button does here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Offer {
+    Board(BoatId),
+    Land,
+    Sit(u8),
+    Stand,
+    Radio,
+    Coffee,
 }
 
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -47,73 +81,192 @@ pub struct Aboard {
 #[derive(Resource, Default)]
 pub(crate) struct Commands(pub BTreeMap<PlayerId, PlayerCommand>);
 
-/// Boards the closest boat, or leaves it where there is ground to stand on.
+/// Seats already taken, in boats and on the bench.
+struct Taken {
+    aboard: Vec<Aboard>,
+    bench: Vec<u8>,
+}
+
+/// What a player could do now, and where a landing would lead.
+#[allow(clippy::too_many_arguments)]
+fn offer(
+    bay: &Bay,
+    boats: &Query<&Boat>,
+    taken: &Taken,
+    reach: f32,
+    player: &Player,
+    body: &Body,
+    aboard: Option<&Aboard>,
+    look: f32,
+) -> Option<(Offer, Vec3)> {
+    if let Some(aboard) = aboard {
+        let boat = boats.iter().find(|boat| boat.id == aboard.boat)?;
+        return landing(bay, boat, look, reach).map(|at| (Offer::Land, at));
+    }
+    let comforts = &bay.comforts;
+    let mut things = vec![
+        (Offer::Radio, comforts.radio),
+        (Offer::Coffee, comforts.coffee),
+    ];
+    if player.seat.is_none() {
+        for (seat, at) in (0..).zip(comforts.seats) {
+            if !taken.bench.contains(&seat) {
+                things.push((Offer::Sit(seat), at));
+            }
+        }
+    }
+    let seen = things
+        .into_iter()
+        .filter(|(offer, _)| *offer != Offer::Coffee || player.sip <= 0.0)
+        .filter_map(|(offer, at)| {
+            let d = Vec2::new(at.x - body.position.x, at.z - body.position.z);
+            let angle = wrap_angle(ops::atan2(-d.x, -d.y) - look).abs();
+            let near = d.length() < ARM && (at.y - body.position.y).abs() < 1.2;
+            (near && angle < GLANCE).then_some((offer, at, angle + d.length() * 0.3))
+        })
+        .min_by(|(.., a), (.., b)| a.total_cmp(b))
+        .map(|(offer, at, _)| (offer, at));
+    if seen.is_some() {
+        return seen;
+    }
+    if player.seat.is_some() {
+        return Some((Offer::Stand, body.position));
+    }
+    boats
+        .iter()
+        .filter(|boat| {
+            (0..SEATS.len() as u8).any(|seat| {
+                !taken.aboard.contains(&Aboard {
+                    boat: boat.id,
+                    seat,
+                })
+            })
+        })
+        .map(|boat| (boat, boat_distance(boat, body.position)))
+        .filter(|(_, distance)| *distance < reach)
+        .min_by(|(a, x), (b, y)| x.total_cmp(y).then(a.id.cmp(&b.id)))
+        .map(|(boat, _)| (Offer::Board(boat.id), boat.position))
+}
+
+/// Uses what is within reach: boat, bench, radio, coffee.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn interact(
     mut entities: bevy_ecs::system::Commands,
+    tick: Res<Tick>,
     commands: Res<Commands>,
     config: Res<SimConfig>,
     bay: Res<Bay>,
+    mut radio: ResMut<Radio>,
     mut events: ResMut<Events>,
     boats: Query<&Boat>,
-    mut players: Query<(Entity, &mut Player, &mut Body, Option<&Aboard>)>,
+    mut players: Query<(Entity, &mut Player, &mut Body, &mut Angler, Option<&Aboard>)>,
 ) {
-    let mut taken: Vec<Aboard> = players
-        .iter()
-        .filter_map(|(.., aboard)| aboard.copied())
-        .collect();
+    let mut taken = Taken {
+        aboard: players
+            .iter()
+            .filter_map(|(.., aboard)| aboard.copied())
+            .collect(),
+        bench: players.iter().filter_map(|(_, p, ..)| p.seat).collect(),
+    };
     // Seats and events must not depend on entity order.
     let mut order: Vec<_> = players.iter().map(|(e, p, ..)| (p.id, e)).collect();
     order.sort_by_key(|(id, _)| *id);
     let reach = config.boat.reach;
 
     for (id, entity) in order {
-        let Ok((_, mut player, mut body, aboard)) = players.get_mut(entity) else {
+        let Ok((_, mut player, mut body, mut angler, aboard)) = players.get_mut(entity) else {
             continue;
         };
+        player.sip = (player.sip - TICK_SECONDS).max(0.0);
         let Some(command) = commands.0.get(&id) else {
             continue;
         };
         let pressed =
             command.buttons.contains(Buttons::INTERACT) && !player.held.contains(Buttons::INTERACT);
         player.held = command.buttons;
+
+        // Both hands are busy. Nobody gets up either: the fish would win.
+        if matches!(angler.rod, Rod::Fighting(_)) {
+            player.offer = None;
+            continue;
+        }
+        if player.seat.is_some() && command.movement.length_squared() > 0.1 {
+            stand_up(&bay, &mut player, &mut body, &mut taken);
+            events.0.push(SimEvent::Stood(id));
+        }
+        if !pressed && !tick.0.is_multiple_of(OFFER_EVERY) {
+            continue;
+        }
+        let found = offer(
+            &bay,
+            &boats,
+            &taken,
+            reach,
+            &player,
+            &body,
+            aboard,
+            command.yaw,
+        );
+        player.offer = found.map(|(offer, _)| offer);
         if !pressed {
             continue;
         }
-        if let Some(aboard) = aboard {
-            let Some(boat) = boats.iter().find(|boat| boat.id == aboard.boat) else {
-                continue;
-            };
-            let Some(landing) = landing(&bay, boat, command.yaw, reach) else {
-                continue;
-            };
-            taken.retain(|other| other != aboard);
-            entities.entity(entity).remove::<Aboard>();
-            body.position = landing;
-            body.velocity = Vec3::ZERO;
-            events.0.push(SimEvent::Landed(id, boat.id));
+        let Some((offer, at)) = found else {
+            events.0.push(SimEvent::Interacted(id));
             continue;
-        }
-        let closest = boats
-            .iter()
-            .map(|boat| (boat, boat_distance(boat, body.position)))
-            .filter(|(_, distance)| *distance < reach)
-            .min_by(|(a, x), (b, y)| x.total_cmp(y).then(a.id.cmp(&b.id)));
-        if let Some((boat, _)) = closest {
-            let free = (0..SEATS.len() as u8)
-                .map(|seat| Aboard {
-                    boat: boat.id,
-                    seat,
-                })
-                .find(|seat| !taken.contains(seat));
-            if let Some(seat) = free {
-                taken.push(seat);
+        };
+        player.offer = None;
+        match offer {
+            Offer::Land => {
+                let Some(aboard) = aboard else { continue };
+                taken.aboard.retain(|other| other != aboard);
+                entities.entity(entity).remove::<Aboard>();
+                body.position = at;
+                body.velocity = Vec3::ZERO;
+                angler.rod = Rod::Idle;
+                events.0.push(SimEvent::Landed(id, aboard.boat));
+            }
+            Offer::Board(boat) => {
+                let free = (0..SEATS.len() as u8)
+                    .map(|seat| Aboard { boat, seat })
+                    .find(|seat| !taken.aboard.contains(seat));
+                let Some(seat) = free else { continue };
+                taken.aboard.push(seat);
                 entities.entity(entity).insert(seat);
-                events.0.push(SimEvent::Boarded(id, boat.id));
-                continue;
+                angler.rod = Rod::Idle;
+                events.0.push(SimEvent::Boarded(id, boat));
+            }
+            Offer::Sit(seat) => {
+                taken.bench.push(seat);
+                player.seat = Some(seat);
+                body.position = at;
+                body.velocity = Vec3::ZERO;
+                body.yaw = bay.comforts.yaw;
+                events.0.push(SimEvent::Sat(id));
+            }
+            Offer::Stand => {
+                stand_up(&bay, &mut player, &mut body, &mut taken);
+                events.0.push(SimEvent::Stood(id));
+            }
+            Offer::Radio => {
+                radio.0 = (radio.0 + 1) % STATIONS;
+                events.0.push(SimEvent::RadioTuned(id, radio.0));
+            }
+            Offer::Coffee => {
+                player.sip = CUP;
+                angler.calm = (angler.calm + COMFORT).min(1.0);
+                events.0.push(SimEvent::Sipped(id));
             }
         }
-        events.0.push(SimEvent::Interacted(id));
     }
+}
+
+/// One step forward, off the bench.
+fn stand_up(bay: &Bay, player: &mut Player, body: &mut Body, taken: &mut Taken) {
+    taken.bench.retain(|seat| Some(*seat) != player.seat);
+    player.seat = None;
+    let (sin, cos) = ops::sin_cos(bay.comforts.yaw);
+    body.position += Vec3::new(-sin, 0.0, -cos) * 0.6;
 }
 
 /// Horizontal distance to the centre line of the hull.
@@ -149,12 +302,21 @@ pub(crate) fn walk(
     commands: Res<Commands>,
     config: Res<SimConfig>,
     bay: Res<Bay>,
-    mut players: Query<(&Player, &mut Body), Without<Aboard>>,
+    mut players: Query<(&Player, &Angler, &mut Body), Without<Aboard>>,
 ) {
     let config = &config.player;
-    for (player, mut body) in &mut players {
+    for (player, angler, mut body) in &mut players {
         let command = commands.0.get(&player.id).copied().unwrap_or_default();
-        let speed = if command.buttons.contains(Buttons::RUN) {
+        let facing = angler.facing(body.position, command.yaw);
+        let max_turn = config.turn_speed * TICK_SECONDS;
+        if player.seat.is_some() {
+            let target = facing.unwrap_or(bay.comforts.yaw);
+            body.yaw =
+                wrap_angle(body.yaw + wrap_angle(target - body.yaw).clamp(-max_turn, max_turn));
+            continue;
+        }
+        // Nobody runs with a line in the water.
+        let speed = if command.buttons.contains(Buttons::RUN) && angler.rod.is_idle() {
             config.run_speed
         } else {
             config.walk_speed
@@ -189,9 +351,8 @@ pub(crate) fn walk(
         body.velocity = Vec3::new(moved.x, fall, moved.y);
         body.position = Vec3::new(to.x, height, to.y);
 
-        if wanted.length_squared() > 1e-4 {
-            let target = ops::atan2(-wanted.x, -wanted.y);
-            let max_turn = config.turn_speed * TICK_SECONDS;
+        let heading = (wanted.length_squared() > 1e-4).then(|| ops::atan2(-wanted.x, -wanted.y));
+        if let Some(target) = facing.or(heading) {
             let turn = wrap_angle(target - body.yaw).clamp(-max_turn, max_turn);
             body.yaw = wrap_angle(body.yaw + turn);
         }
@@ -221,13 +382,24 @@ fn stride(bay: &Bay, from: Vec2, feet: f32, step: Vec2) -> Vec2 {
 }
 
 /// Those aboard move with their seat.
-pub(crate) fn ride(boats: Query<&Boat>, mut players: Query<(&Aboard, &mut Body)>) {
-    for (aboard, mut body) in &mut players {
+pub(crate) fn ride(
+    commands: Res<Commands>,
+    config: Res<SimConfig>,
+    boats: Query<&Boat>,
+    mut players: Query<(&Player, &Angler, &Aboard, &mut Body)>,
+) {
+    for (player, angler, aboard, mut body) in &mut players {
         if let Some(boat) = boats.iter().find(|boat| boat.id == aboard.boat) {
             let seat = SEATS[usize::from(aboard.seat) % SEATS.len()];
             body.position = boat.position + boat.rotation * seat;
             body.velocity = boat.velocity;
-            body.yaw = boat.heading();
+            let look = commands.0.get(&player.id).map_or(0.0, |c| c.yaw);
+            let target = angler
+                .facing(body.position, look)
+                .unwrap_or_else(|| boat.heading());
+            let max_turn = config.player.turn_speed * TICK_SECONDS;
+            body.yaw =
+                wrap_angle(body.yaw + wrap_angle(target - body.yaw).clamp(-max_turn, max_turn));
         }
     }
 }

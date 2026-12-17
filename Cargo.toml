@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "tools/music"]
+# The tools are only built on request, never with the web version.
+default-members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
