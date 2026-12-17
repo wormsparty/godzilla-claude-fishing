@@ -3,11 +3,12 @@ use bevy_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Aboard, Act, ActState, Bay, BoatId, Catch, Creature, Offer, PlayerCommand, PlayerId, Rod,
-    SeaState, Shoal, SimConfig, SimEvent, SimRng, Story,
+    Aboard, Act, ActState, Bay, BoatId, Catch, Cause, Creature, Havoc, Offer, PlayerCommand,
+    PlayerId, Rod, SeaState, Shoal, SimConfig, SimEvent, SimRng, Story,
     boat::{self, Boat},
     creature,
     fishing::{self, Angler, Notebook, Shoals},
+    havoc,
     player::{self, Body, Commands, Player, Radio},
     story,
 };
@@ -46,6 +47,8 @@ pub struct PlayerState {
     pub sip: f32,
     /// Tranquillity, 0 to 1.
     pub calm: f32,
+    /// Since when, and why, one is down.
+    pub downed: Option<(u64, Cause)>,
 }
 
 /// State of one boat, as seen from outside. -Z is the bow; the origin is at the waterline.
@@ -75,6 +78,7 @@ pub struct Snapshot {
     /// Station of the radio on the pier; 0 is silence.
     pub radio: u8,
     pub creature: Option<Creature>,
+    pub havoc: Havoc,
 }
 
 /// The simulation, in its own ECS world so that presentation code cannot write to it.
@@ -116,13 +120,17 @@ impl Sim {
             level,
             ..Default::default()
         });
-        let bay = Bay::new();
+        let mut bay = Bay::new();
         let (at, yaw) = bay.boat_start();
         let mut boat = Boat::new(BoatId(0), at, yaw);
         boat.position.y = level;
         world.spawn(boat);
         for index in 0..setup.players {
-            let (position, yaw) = bay.player_start(index);
+            let (position, yaw) = if setup.act > Act::Devastation {
+                bay.lighthouse_start(index)
+            } else {
+                bay.player_start(index)
+            };
             world.spawn((
                 Player {
                     id: PlayerId(index),
@@ -138,8 +146,17 @@ impl Sim {
         }
 
         if setup.act > Act::Emergence {
-            world.insert_resource(Creature::new(&bay, 0));
+            world.insert_resource(if setup.act > Act::Devastation {
+                Creature::arrived(&bay, 0)
+            } else {
+                Creature::new(&bay, 0)
+            });
         }
+        world.insert_resource(if setup.act > Act::Devastation {
+            Havoc::ruined(&mut bay)
+        } else {
+            Havoc::new(&bay)
+        });
         world.insert_resource(bay);
 
         let mut schedule = Schedule::default();
@@ -153,6 +170,9 @@ impl Sim {
                 creature::live,
                 boat::sail,
                 player::ride,
+                havoc::direct,
+                havoc::crumble,
+                havoc::harm,
                 fishing::swim,
                 fishing::fish,
             )
@@ -202,6 +222,7 @@ impl Sim {
                 offer: player.offer,
                 sip: player.sip,
                 calm: angler.calm,
+                downed: player.downed,
             })
             .collect();
         players.sort_by_key(|player| player.id);
@@ -231,6 +252,7 @@ impl Sim {
             notebook: self.world.resource::<Notebook>().0.clone(),
             radio: self.world.resource::<Radio>().0,
             creature: self.world.get_resource::<Creature>().cloned(),
+            havoc: self.world.resource::<Havoc>().clone(),
         }
     }
 }

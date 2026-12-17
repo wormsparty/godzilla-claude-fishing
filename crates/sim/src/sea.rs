@@ -49,6 +49,21 @@ impl SeaState {
         self.shocks.push(shock);
     }
 
+    /// Seconds before the next great wave passes here, for those still higher than `height`.
+    pub fn next_wave(&self, tick: u64, at: Vec2, height: f32) -> Option<f32> {
+        (self.shocks.iter())
+            .filter(|shock| {
+                let distance = at.distance(shock.origin);
+                shore(at) * shock.amplitude / (1.0 + distance / SHOCK_REACH) > height
+            })
+            .map(|shock| {
+                let left = at.distance(shock.origin) - shock.radius(tick as f64);
+                left / shock.speed.max(1.0)
+            })
+            .filter(|seconds| *seconds > -0.3)
+            .min_by(f32::total_cmp)
+    }
+
     pub(crate) fn forget(&mut self, tick: u64) {
         self.shocks
             .retain(|shock| shock.radius(tick as f64) < SHOCK_END);
@@ -127,14 +142,31 @@ impl SeaFrame {
             let along = number.normalize_or_zero() * (cos * amplitude * self.shape.y);
             moved += Vec3::new(along.x, sin * amplitude, along.y);
         }
+        let shore = shore(rest);
         for shock in &self.shocks {
             if shock.w == 0.0 {
                 continue;
             }
             let distance = (rest - Vec2::new(shock.x, shock.y)).length();
-            moved.y += shock.w * shock_profile((distance - shock.z) / self.shape.z);
+            moved.y += shore * shock.w * shock_profile((distance - shock.z) / self.shape.z);
         }
         moved
+    }
+
+    /// Downhill slope of the shock waves at this point: where they push, and how hard.
+    pub fn surge(&self, at: Vec2) -> Vec2 {
+        const STEP: f32 = 0.5;
+        let mut push = Vec2::ZERO;
+        for shock in &self.shocks {
+            if shock.w == 0.0 {
+                continue;
+            }
+            let d = at - Vec2::new(shock.x, shock.y);
+            let profile = |step: f32| shock_profile((d.length() + step - shock.z) / self.shape.z);
+            let fall = (profile(-STEP) - profile(STEP)) * shock.w / (2.0 * STEP);
+            push += d.normalize_or_zero() * fall;
+        }
+        push * shore(at)
     }
 
     /// Height of the surface above the point `(x, z)` of the world.
@@ -147,6 +179,13 @@ impl SeaFrame {
         }
         self.displacement(rest).y
     }
+}
+
+/// What is left of a shock wave near the shore, 1 to 0: it breaks before the streets.
+fn shore(rest: Vec2) -> f32 {
+    let t = ((rest.length() - 135.0).min(rest.y + 100.0) + 22.0) / 44.0;
+    let t = t.clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
 }
 
 /// A crest, then a shallower and longer trough behind it.
@@ -212,19 +251,25 @@ mod tests {
         let mut still = config();
         still.waves.clear();
         sea.strike(Shock {
-            origin: Vec2::ZERO,
+            origin: Vec2::new(0.0, -600.0),
             start_tick: 60,
             amplitude: 6.0,
             speed: 25.0,
         });
-        let at =
-            |sea: &SeaState, tick: f64, x: f32| sea.frame(&still, tick).height(Vec2::new(x, 0.0));
+        let at = |sea: &SeaState, tick: f64, x: f32| {
+            let frame = sea.frame(&still, tick);
+            frame.height(Vec2::new(x, -600.0))
+        };
         assert_eq!(at(&sea, 60.0, 0.0), 0.0);
         // 4 s later, the crest is 100 m away.
         assert!(at(&sea, 300.0, 100.0) > 4.0);
         assert_eq!(at(&sea, 300.0, 130.0), 0.0);
         assert!(at(&sea, 300.0, 65.0) < 0.0);
         assert!(at(&sea, 1260.0, 500.0) < at(&sea, 300.0, 100.0));
+        // In front of the crest, it pushes outwards; behind, it draws back.
+        let frame = sea.frame(&still, 300.0);
+        assert!(frame.surge(Vec2::new(108.0, -600.0)).x > 0.3);
+        assert!(frame.surge(Vec2::new(92.0, -600.0)).x < -0.3);
         sea.forget(60 * 60 * 5);
         assert!(sea.shocks.is_empty());
     }

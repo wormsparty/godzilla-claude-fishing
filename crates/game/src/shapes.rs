@@ -280,8 +280,13 @@ impl Shape {
     }
 }
 
+/// Windows along x and z of a building of this size.
+pub fn windows(size: Vec3) -> UVec2 {
+    UVec2::new((size.x / 3.1) as u32, (size.z / 3.1) as u32)
+}
+
 /// Office building standing on y = 0, centred. Returns its walls and its window panes.
-pub fn office(size: Vec3, columns: UVec2, floors: u32) -> (Mesh, Mesh) {
+pub fn office(size: Vec3, columns: UVec2, floors: u32, roof: bool) -> (Shape, Shape) {
     const RECESS: f32 = 0.35;
     let (mut walls, mut panes) = (Shape::default(), Shape::default());
     let slant = Vec3::new(0.5, 0.8, 0.5);
@@ -391,6 +396,9 @@ pub fn office(size: Vec3, columns: UVec2, floors: u32) -> (Mesh, Mesh) {
         }
     }
 
+    if !roof {
+        return (walls, panes);
+    }
     // Cornice, parapet, stairwell, water tank and air conditioning.
     let half = Vec3::new(size.x / 2.0, 0.0, size.z / 2.0);
     let top = size.y;
@@ -446,7 +454,7 @@ pub fn office(size: Vec3, columns: UVec2, floors: u32) -> (Mesh, Mesh) {
             Vec3::new(0.12, 1.7, 0.12),
         );
     }
-    (walls.mesh(), panes.mesh())
+    (walls, panes)
 }
 
 /// Cluster of broken basalt columns.

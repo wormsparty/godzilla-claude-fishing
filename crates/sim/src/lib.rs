@@ -11,6 +11,7 @@ mod config;
 mod creature;
 mod event;
 mod fishing;
+pub mod havoc;
 mod player;
 mod replay;
 mod rng;
@@ -25,9 +26,10 @@ pub use command::{Buttons, PlayerCommand, PlayerId};
 pub use config::{
     BoatConfig, FishingConfig, PlayerConfig, SeaConfig, SimConfig, SpeciesConfig, WaveConfig,
 };
-pub use creature::{BPM, Creature, CreatureConfig, Foot, Lance, Mood, STANCE};
+pub use creature::{BPM, Creature, CreatureConfig, Foot, Lance, Mood, Rake, STANCE};
 pub use event::SimEvent;
 pub use fishing::{Catch, Fight, Lure, Rod, Shoal, Species, aim};
+pub use havoc::{Building, Cause, Chunk, Havoc, HavocConfig, Phase};
 pub use player::{Aboard, Offer, STATIONS};
 pub use replay::{Replay, ReplayRecorder};
 pub use rng::SimRng;

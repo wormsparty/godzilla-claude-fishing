@@ -38,6 +38,12 @@ fn bump(s: f32) -> f32 {
     return inside * inside;
 }
 
+// What is left of a ring of water near the shore, 1 to 0: it breaks before the streets.
+fn shore(rest: vec2<f32>) -> f32 {
+    let t = clamp((min(length(rest) - 135.0, rest.y + 100.0) + 22.0) / 44.0, 0.0, 1.0);
+    return 1.0 - t * t * (3.0 - 2.0 * t);
+}
+
 // Height added by the rings of water: a crest, then a shallower and longer trough behind it.
 fn shocks(sea: Sea, rest: vec2<f32>) -> f32 {
     var height = 0.0;
@@ -49,5 +55,5 @@ fn shocks(sea: Sea, rest: vec2<f32>) -> f32 {
         let s = (length(rest - shock.xy) - shock.z) / sea.shape.z;
         height += shock.w * (bump(s) - 0.35 * bump((s + 2.2) / 1.4));
     }
-    return height;
+    return height * shore(rest);
 }

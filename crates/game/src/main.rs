@@ -16,6 +16,7 @@ mod input;
 mod mood;
 mod options;
 mod rigged;
+mod ruin;
 mod scene;
 mod shapes;
 mod shot;
@@ -25,7 +26,11 @@ mod ui;
 mod water;
 
 use bevy::{
-    gltf::GltfPlugin, prelude::*, render::RenderPlugin, window::ExitCondition, winit::WinitPlugin,
+    gltf::GltfPlugin,
+    prelude::*,
+    render::RenderPlugin,
+    window::{ExitCondition, PresentMode},
+    winit::WinitPlugin,
 };
 use options::Options;
 
@@ -57,6 +62,16 @@ fn main() -> AppExit {
         title: "Ligne de fond".into(),
         canvas: Some("#game".into()),
         fit_canvas_to_parent: true,
+        resolution: if options.pace {
+            (options.size.x, options.size.y).into()
+        } else {
+            default()
+        },
+        present_mode: if options.pace {
+            PresentMode::AutoNoVsync
+        } else {
+            default()
+        },
         ..default()
     });
     let mut plugins = DefaultPlugins
@@ -97,11 +112,15 @@ fn main() -> AppExit {
             scene::ScenePlugin,
             camera::CameraPlugin,
             creature::CreaturePlugin,
+            ruin::RuinPlugin,
             board::BoardPlugin,
             ui::UiPlugin,
         ));
     if let Some(replay) = playback {
         app.insert_resource(simulation::Playback(replay));
+    }
+    if app.world().resource::<Options>().pace {
+        app.add_systems(Last, log_pace);
     }
     if capture {
         app.add_plugins(shot::ShotPlugin);
@@ -109,6 +128,29 @@ fn main() -> AppExit {
         app.add_plugins(audio::SoundPlugin);
     }
     app.run()
+}
+
+/// Time between images: what a worst moment costs is in the slowest ones.
+fn log_pace(
+    time: Res<Time<Real>>,
+    view: Option<Res<simulation::View>>,
+    mut images: Local<Vec<f32>>,
+) {
+    images.push(time.delta_secs() * 1000.0);
+    let total: f32 = images.iter().sum();
+    if total < 5000.0 {
+        return;
+    }
+    images.sort_by(f32::total_cmp);
+    let at = |share: f32| images[(share * (images.len() - 1) as f32) as usize];
+    info!(
+        "tick {}: {:.1} ms on average, 99 % under {:.1} ms, worst {:.1} ms",
+        view.map_or(0, |view| view.current.tick),
+        total / images.len() as f32,
+        at(0.99),
+        at(1.0)
+    );
+    images.clear();
 }
 
 fn read_replay(path: &std::path::Path) -> Result<sim::Replay, String> {

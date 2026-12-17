@@ -894,6 +894,9 @@ pub(crate) fn fish(
         let Ok((_, player, body, aboard, mut angler)) = players.get_mut(entity) else {
             continue;
         };
+        if player.downed.is_some() {
+            continue;
+        }
         let command = commands.0.get(&id).copied().unwrap_or_default();
         let primary = command.buttons.contains(Buttons::PRIMARY);
         let went_down = |button| command.buttons.contains(button) && !angler.held.contains(button);

@@ -1,7 +1,7 @@
 //! The creature: where it goes, where it puts its feet, when it cries out.
 //!
 //! Its limbs are posed by those who draw it. Here, it is a body moving above four feet that never
-//! slip. For now it only waits and wanders offshore: attacks come with the acts that need them.
+//! slip. It comes into the bay and stops before the town; `havoc.rs` chooses its attacks.
 
 use bevy_ecs::prelude::*;
 use bevy_math::{Vec2, Vec3, ops};
@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 
 use crate::{
-    Bay, SeaState, Shock, SimConfig, SimEvent, SimRng, Story, TICK_RATE, TICK_SECONDS,
-    bay::DEEP,
+    Bay, HavocConfig, SeaState, Shock, SimConfig, SimEvent, SimRng, Story, TICK_RATE, TICK_SECONDS,
+    bay::{DEEP, SolidKind},
     boat::Boat,
     player::wrap_angle,
     story::ticks,
@@ -25,15 +25,18 @@ pub const STANCE: [Vec2; 4] = [
     Vec2::new(22.0, 48.0),
 ];
 /// Room taken by each of them, in metres.
-const SOLES: [f32; 4] = [19.0, 19.0, 12.0, 12.0];
-/// Places it goes to, always behind the breakwater.
-const ROUND: [Vec2; 3] = [
-    Vec2::new(-95.0, -345.0),
-    Vec2::new(95.0, -350.0),
-    Vec2::new(DEEP.x, DEEP.z),
+pub(crate) const SOLES: [f32; 4] = [19.0, 19.0, 12.0, 12.0];
+/// Where it goes: around the lighthouse, through the mouth of the bay, to the town. It crushes
+/// neither the breakwater nor the pier on its way.
+const WAY: [Vec2; 4] = [
+    Vec2::new(-52.0, -335.0),
+    Vec2::new(-72.0, -215.0),
+    Vec2::new(-42.0, -95.0),
+    Vec2::new(-18.0, -12.0),
 ];
-/// What it looks at when it stops: the bay.
+/// What it looks at when it stops: the bay, then the town.
 const SIGHT: Vec2 = Vec2::new(-30.0, 60.0);
+const PREY: Vec2 = Vec2::new(14.0, 200.0);
 /// A foot this far from its place at rest takes a step.
 const SETTLED: f32 = 7.0;
 /// How far a foot can be from its place at rest, in metres.
@@ -51,6 +54,8 @@ const BARS: u64 = 4;
 const LOAD: f32 = 1.6;
 /// Seconds a lance is seen.
 const LANCE_SECONDS: f32 = 1.5;
+/// Seconds it leans on a hand after a blow.
+const LEAN: f32 = 1.4;
 /// Longest step ahead of that place.
 const STRIDE: f32 = 25.0;
 
@@ -68,8 +73,6 @@ pub struct CreatureConfig {
     /// Height of the wave raised by a hand, in metres, and its speed in m/s.
     pub wave: f32,
     pub wave_speed: f32,
-    /// Shortest and longest waits, in seconds.
-    pub rest: (f32, f32),
     pub cry_seconds: f32,
 }
 
@@ -82,6 +85,32 @@ pub enum Mood {
     Crying,
     /// Loads its crown, then throws lances across the sky.
     Lancing,
+    /// Stops, raises a hand, and brings it down.
+    Striking,
+}
+
+/// Lance that comes down and burns a line.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rake {
+    /// 0 to 5.
+    pub horn: u8,
+    pub from: Vec2,
+    pub to: Vec2,
+    /// The line is seen from this tick, and burns between the two others.
+    pub mark_tick: u64,
+    pub start_tick: u64,
+    pub end_tick: u64,
+}
+
+impl Rake {
+    /// What burns now, if anything does.
+    pub fn at(&self, tick: f64) -> Option<Vec2> {
+        let length = (self.end_tick - self.start_tick).max(1) as f64;
+        let t = (tick - self.start_tick as f64) / length;
+        (0.0..=1.0)
+            .contains(&t)
+            .then(|| self.from.lerp(self.to, t as f32))
+    }
 }
 
 /// Beam of light thrown by a horn.
@@ -138,6 +167,12 @@ pub struct Creature {
     pub volley_tick: u64,
     /// Those still seen, oldest first.
     pub lances: Vec<Lance>,
+    /// Lines being burned, or about to be.
+    pub rakes: Vec<Rake>,
+    /// Hand of the blow, while [`Mood::Striking`], once it is raised.
+    pub striker: Option<u8>,
+    /// Where the blow will fall.
+    aim: Vec2,
     goal: u8,
     next_step: u64,
 }
@@ -150,6 +185,13 @@ fn turned(v: Vec2, yaw: f32) -> Vec2 {
 /// Ticks from one beat to another, rounded once only: no drift, however long the music plays.
 fn beat_tick(drop: u64, beats: f64) -> u64 {
     drop + (beats * 60.0 / f64::from(BPM) * f64::from(TICK_RATE)).round() as u64
+}
+
+/// First half beat at `tick` or later.
+pub(crate) fn beat_after(drop: u64, tick: u64) -> u64 {
+    let half = 0.5 * 60.0 / f64::from(BPM) * f64::from(TICK_RATE);
+    let count = (tick.saturating_sub(drop) as f64 / half).ceil();
+    beat_tick(drop, count * 0.5)
 }
 
 /// First beat of the first bar that begins at `tick` or later.
@@ -165,8 +207,19 @@ fn bearing(d: Vec2) -> f32 {
 
 impl Creature {
     pub(crate) fn new(bay: &Bay, tick: u64) -> Self {
-        let position = Vec2::new(DEEP.x, DEEP.z);
-        let yaw = bearing(SIGHT - position);
+        Self::standing(bay, tick, Vec2::new(DEEP.x, DEEP.z), SIGHT)
+    }
+
+    /// At the end of its way, before the town.
+    pub(crate) fn arrived(bay: &Bay, tick: u64) -> Self {
+        let mut creature = Self::standing(bay, tick, WAY[WAY.len() - 1], PREY);
+        creature.goal = WAY.len() as u8;
+        creature.until_tick = u64::MAX;
+        creature
+    }
+
+    fn standing(bay: &Bay, tick: u64, position: Vec2, sight: Vec2) -> Self {
+        let yaw = bearing(sight - position);
         let feet = STANCE.map(|stance| {
             let flat = position + turned(stance, yaw);
             let at = Vec3::new(flat.x, bay.terrain(flat), flat.y);
@@ -188,6 +241,9 @@ impl Creature {
             feet,
             volley_tick: 0,
             lances: Vec::new(),
+            rakes: Vec::new(),
+            striker: None,
+            aim: Vec2::ZERO,
             goal: 0,
             spin: 0.0,
             next_step: tick,
@@ -225,6 +281,51 @@ impl Creature {
         self.position + turned(STANCE[foot], self.yaw)
     }
 
+    /// Goes on with its way, or stays at its end.
+    fn resume(&mut self, tick: u64) {
+        if usize::from(self.goal) < WAY.len() {
+            self.enter(Mood::Walking, tick, 0.0);
+        } else {
+            self.enter(Mood::Waiting, tick, 0.0);
+            self.until_tick = u64::MAX;
+        }
+    }
+
+    pub(crate) fn cry(&mut self, config: &CreatureConfig, tick: u64) -> SimEvent {
+        self.enter(Mood::Crying, tick, config.cry_seconds);
+        SimEvent::CriedOut(Vec3::new(self.position.x, 90.0, self.position.y))
+    }
+
+    /// Prepares a blow in this direction: it stops first.
+    pub(crate) fn strike(&mut self, bay: &Bay, rules: &HavocConfig, at: Vec2, tick: u64) {
+        self.enter(Mood::Striking, tick, rules.strike_seconds + 6.0);
+        self.striker = None;
+        let hand = usize::from(self.hand_towards(at) == 1);
+        let place = self.place(hand);
+        let mut aim = place + (at - place).clamp_length_max(STRIDE);
+        // What will still be needed is spared.
+        for solid in &bay.solids {
+            if matches!(
+                solid.kind,
+                SolidKind::Pier | SolidKind::Breakwater | SolidKind::LighthouseBase
+            ) && let Some(push) = solid.push_out(aim, SOLES[0] + 4.0)
+            {
+                aim += push;
+            }
+        }
+        self.aim = place + (aim - place).clamp_length_max(STRIDE);
+    }
+
+    fn hand_towards(&self, at: Vec2) -> usize {
+        usize::from(self.place(1).distance(at) < self.place(0).distance(at))
+    }
+
+    /// Where a blow falls at this very tick.
+    pub(crate) fn struck_at(&self, tick: u64) -> Option<Vec3> {
+        let foot = self.feet[usize::from(self.striker?)];
+        (self.mood == Mood::Striking && foot.end_tick == tick).then_some(foot.to)
+    }
+
     fn think(
         &mut self,
         config: &CreatureConfig,
@@ -232,26 +333,25 @@ impl Creature {
         drop: Option<u64>,
         tick: u64,
     ) -> Option<SimEvent> {
-        let goal = ROUND[usize::from(self.goal) % ROUND.len()];
+        let goal = WAY[usize::from(self.goal).min(WAY.len() - 1)];
         match self.mood {
             Mood::Waiting | Mood::Rising if tick >= self.until_tick && self.is_settled(tick) => {
-                self.enter(Mood::Crying, tick, config.cry_seconds);
-                return Some(SimEvent::CriedOut(Vec3::new(
-                    self.position.x,
-                    90.0,
-                    self.position.y,
-                )));
+                return Some(self.cry(config, tick));
             }
             Mood::Crying if tick >= self.until_tick => match drop {
-                Some(drop) => {
+                // Across the whole sky, once.
+                Some(drop) if self.volley_tick == 0 => {
                     self.enter(Mood::Lancing, tick, 0.0);
                     self.volley_tick = next_bar(drop, tick + ticks(LOAD));
                     let bars = (4 * BARS) as f64;
                     self.until_tick = beat_tick(self.volley_tick, bars);
                 }
-                None => self.enter(Mood::Walking, tick, 0.0),
+                _ => self.resume(tick),
             },
-            Mood::Lancing if tick >= self.until_tick => self.enter(Mood::Walking, tick, 0.0),
+            Mood::Lancing | Mood::Striking if tick >= self.until_tick => {
+                self.striker = None;
+                self.resume(tick);
+            }
             Mood::Lancing if tick >= self.volley_tick => {
                 let horn = (0..BARS).find_map(|bar| {
                     PATTERN.iter().find_map(|(beat, horn)| {
@@ -275,10 +375,11 @@ impl Creature {
                 });
                 return Some(SimEvent::Lanced { horn, towards });
             }
-            Mood::Walking if self.position.distance(goal) < 4.0 => {
-                self.goal = (self.goal + 1) % ROUND.len() as u8;
-                let (short, long) = config.rest;
-                self.enter(Mood::Waiting, tick, random.range(short, long));
+            Mood::Walking if self.position.distance(goal) < 6.0 => {
+                self.goal += 1;
+                if usize::from(self.goal) >= WAY.len() {
+                    self.resume(tick);
+                }
             }
             _ => {}
         }
@@ -293,7 +394,8 @@ impl Creature {
     }
 
     fn advance(&mut self, config: &CreatureConfig) {
-        let goal = ROUND[usize::from(self.goal) % ROUND.len()];
+        let end = usize::from(self.goal) >= WAY.len();
+        let goal = WAY[usize::from(self.goal).min(WAY.len() - 1)];
         let (heading, speed) = match self.mood {
             Mood::Walking => {
                 let d = goal - self.position;
@@ -302,8 +404,11 @@ impl Creature {
                 let ahead = ops::cos(wrap_angle(heading - self.yaw)).max(0.0);
                 (heading, config.speed * ahead * ahead)
             }
-            Mood::Waiting => (bearing(SIGHT - self.position), 0.0),
-            Mood::Crying | Mood::Rising | Mood::Lancing => (self.yaw, 0.0),
+            Mood::Waiting => {
+                let sight = if end { PREY } else { SIGHT };
+                (bearing(sight - self.position), 0.0)
+            }
+            Mood::Crying | Mood::Rising | Mood::Lancing | Mood::Striking => (self.yaw, 0.0),
         };
         // The body waits for a foot left too far behind.
         let stretch = (0..4)
@@ -318,6 +423,27 @@ impl Creature {
         let wanted = turned(Vec2::NEG_Y, self.yaw) * speed;
         self.velocity += (wanted - self.velocity) * (0.5 * TICK_SECONDS);
         self.position += self.velocity * TICK_SECONDS;
+    }
+
+    /// Raises the hand as soon as the whole weight is on the ground.
+    fn raise(&mut self, rules: &HavocConfig, bay: &Bay, tick: u64) {
+        if self.striker.is_some() || !self.feet.iter().all(|foot| foot.is_down(tick)) {
+            return;
+        }
+        let hand = self.hand_towards(self.aim);
+        let place = self.place(hand);
+        let to = place + (self.aim - place).clamp_length_max(STRIDE);
+        let end_tick = tick + ticks(rules.strike_seconds);
+        self.feet[hand] = Foot {
+            from: self.feet[hand].to,
+            to: Vec3::new(to.x, bay.terrain(to), to.y),
+            start_tick: tick,
+            end_tick,
+            lift: rules.strike_lift,
+        };
+        self.striker = Some(hand as u8);
+        self.until_tick = end_tick + ticks(LEAN);
+        self.next_step = self.until_tick;
     }
 
     fn step(&mut self, config: &CreatureConfig, bay: &Bay, tick: u64) {
@@ -381,8 +507,16 @@ pub(crate) fn live(
     creature
         .lances
         .retain(|lance| tick < lance.start_tick + ticks(LANCE_SECONDS));
+    // Lines stay a little, for those who draw them.
+    creature
+        .rakes
+        .retain(|rake| tick < rake.end_tick + ticks(0.5));
     creature.advance(rules);
-    creature.step(rules, &bay, tick);
+    if creature.mood == Mood::Striking {
+        creature.raise(&config.havoc, &bay, tick);
+    } else {
+        creature.step(rules, &bay, tick);
+    }
 
     if creature.mood == Mood::Rising {
         // The sea it pushes aside carries boats away.
@@ -397,18 +531,28 @@ pub(crate) fn live(
         return;
     }
 
+    let blow = creature.struck_at(tick);
     for (index, foot) in creature.feet.iter().enumerate() {
         if foot.end_tick == tick && foot.lift > 0.0 {
-            events.0.push(SimEvent::FootFell {
-                foot: index as u8,
-                at: foot.to,
+            let blow = blow == Some(foot.to);
+            events.0.push(if blow {
+                SimEvent::Struck(foot.to)
+            } else {
+                SimEvent::FootFell {
+                    foot: index as u8,
+                    at: foot.to,
+                }
             });
             // Only hands raise waves: the sea remembers few of them.
             if index < 2 {
                 sea.strike(Shock {
                     origin: Vec2::new(foot.to.x, foot.to.z),
                     start_tick: tick,
-                    amplitude: rules.wave,
+                    amplitude: if blow {
+                        config.havoc.strike_wave
+                    } else {
+                        rules.wave
+                    },
                     speed: rules.wave_speed,
                 });
             }

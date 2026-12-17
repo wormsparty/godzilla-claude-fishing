@@ -1,6 +1,8 @@
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
+use crate::SimEvent;
+
 /// The six acts of a game, in order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Act {
@@ -39,6 +41,16 @@ impl Act {
 pub struct ActState {
     pub act: Act,
     pub since_tick: u64,
+}
+
+impl ActState {
+    pub(crate) fn begin(&mut self, act: Act, tick: u64) -> SimEvent {
+        *self = Self {
+            act,
+            since_tick: tick,
+        };
+        SimEvent::ActStarted(act)
+    }
 }
 
 #[cfg(test)]

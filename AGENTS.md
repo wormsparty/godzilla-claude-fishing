@@ -5,13 +5,15 @@ N'essaye pas de builder la variante WASM, ce sera fait par la CI.
 Jeu 3D en Rust. On pêche tranquillement dans une baie. Puis quelque chose de colossal remonte du fond.
 
 Ce fichier est à la fois la vision, le plan d'implémentation et les consignes pour l'agent qui code.
-**État (2026-12-17) : M0, M1 et M4 terminés, M2, M3 et M5 codés.**
+**État (2026-12-17) : M0, M1 et M4 terminés, M2, M3, M5 et M6 codés.**
 - Palettes validées par l'utilisateur : Calme, Présages, et Danger en variante C (rose clair).
 - M2 : baie, ponton, port, ville, digue, phare, personnage, caméra, barque et vagues en place ; tour de la baie à pied et en barque vérifié par les tests de `sim`.
 - M3 : pêche complète, 8 espèces, carnet, radio, café, banc, musique calme, bruitages, interface. Boucle vérifiée par un pêcheur simulé (`sim/tests/fishing.rs`).
 - M4 : monstre et sons **validés par l'utilisateur** le 2026-12-17 ; version web publiée par la CI et vérifiée (WebGL2 et WebGPU).
 - M5 : présages, émergence, silence, fondu des couleurs, musique de danger et lances s'enchaînent depuis l'acte 1, sans chargement. Vérifié par un pêcheur simulé (`sim/tests/story.rs`), par captures, et par l'enregistrement du son d'une partie.
-- **Prochaine étape :** faire valider M5 par l'utilisateur (deuxième essai : fondu vers le rose, musique recomposée, pas discrets ; **l'agent ne peut pas écouter les sons**), vérifier M5 dans la version web construite par la CI, puis M6 (dévastation).
+- M5 dans la version web publiée : vérifié le 2026-12-17 dans Firefox sans fenêtre, 60 images/s (WebGPU) et 61 (WebGL2).
+- M6 : lances au sol, frappes, vagues géantes, immeubles qui s'effondrent, rochers, chutes et reprises, jusqu'au phare, à pied ou en barque. Vérifié par un survivant simulé (`sim/tests/havoc.rs`) et par captures.
+- **Prochaine étape :** faire valider M5 (deuxième essai : fondu vers le rose, musique recomposée, pas discrets) et essayer M6 par l'utilisateur (difficulté, lisibilité des annonces, 10 nouveaux sons ; **l'agent ne peut pas écouter les sons**), vérifier M6 dans la version web construite par la CI, puis M7 (riposte et fin).
 - **Nouveau héros dans le jeu** (demandé par l'utilisateur, silhouette acceptée le 2026-12-17, « on affinera plus tard ») : modèle généré par `tools/forge/src/angler.rs`, animé par `game/src/figure.rs`. Mouvements à faire essayer à l'utilisateur.
 - Dépôt git local, branche `main`. Ne committer que sur demande.
 
@@ -243,6 +245,9 @@ cargo run -p game -- --replay captures/fishing.ron --from 3900 --near 50 --shot 
 cargo run -p sim --example moments -- captures/fishing.ron   # ticks où le joueur change d'activité
 cargo run -p game -- --act 3                        # émergence après 10 s, bascule après 30 s
 cargo run -p game -- --act 4 --view 10 --shot-tick 480 --shot out.png   # le monstre déjà debout (vues 9 à 12)
+cargo run -p sim --example flight -- captures/flight.ron town 1   # replay de l'acte 4 : quay, town ou boat ; affiche le tick des attaques
+cargo run -p game -- --replay captures/flight.ron --from 3500 --eye 22,3.6,190,-14,14,172 --shot out.png --shot-tick 3780   # caméra fixe : œil, puis cible
+cargo run --release -p game -- --replay captures/flight.ron --from 3300 --pace on --size 2560x1440   # temps des images, toutes les 5 s
 cargo run -p sim --example story -- captures/story.ron 1   # replay des actes 1 à 3 ; affiche le tick des moments forts
 WGPU_SETTINGS_PRIO=webgl2 cargo run -p game -- ...  # rendu natif avec les limites de WebGL2
 tools/web_check/run.sh dist/web "?view=3" captures/web.png 8     # essai dans Firefox sans fenêtre
@@ -360,3 +365,15 @@ Prises pour le nouveau héros (2026-12-17) :
 - **Réactions sobres :** le regard suit le bouchon, les oiseaux qui partent, puis le monstre ; appuis élargis quand la vague passe sur le ponton ou que la ligne tire. Aucun geste de panique.
 - **Les pans du manteau suivent la cuisse depuis la hanche**, pas depuis leur attache, sinon le genou passe à travers. Vent et retard du tissu : `Posture::cloth`.
 - 77 000 triangles et 33 os : à alléger encore avant la coop à 4.
+
+Prises pendant M6 (2026-12-17) :
+- **Tout est dans `sim/src/havoc.rs`** : metteur en scène (`direct`), immeubles (`crumble`), dégâts et reprises (`harm`). Réglages dans `sim.ron` (`havoc`). L'acte 4 commence seul, après les lances dans le ciel.
+- **Pas d'`avian3d` :** rochers en trajectoire balistique et effondrements calculés par `sim`, donc déterministes et légers. Une ruine laisse toujours un passage ; `Building::settle` modifie la baie, dans `sim` et dans le jeu.
+- **Chaque attaque est annoncée :** ligne claire bordée d'encre avant une lance, fissures puis ombre hachurée avant un mur, tache qui grandit sous un rocher, main levée avant une vague. Lances calées sur la musique, jamais au détriment du délai d'annonce (`warning`).
+- **Reprise par joueur, sans retour en arrière du monde** (nécessaire pour la coop) : rideau d'encre, 1,3 s, puis retour au dernier endroit sûr, avec un répit.
+- **S'arrêter, c'est s'accrocher :** à pied, une vague n'emporte que celui qui court. En barque, la prendre de face. Les ondes de choc meurent près du rivage (`shore`, en Rust et en WGSL).
+- **Le phare s'allume et tourne** à l'acte 4 : c'est le but. Y arriver déclenche l'acte 5, vide jusqu'à M7.
+- **`game/src/ruin.rs` dessine le reste.** Fumée et poussière : formes bosselées qui partagent un identifiant de contour par nuage, sans transparence, jamais sur la caméra. Les tours du fond tombent pour l'image seulement.
+- **Les replays antérieurs à M6 ne se lisent plus.**
+
+Mesures de M6 : en 1440p sur la RTX 4060 Ti, 3 à 6,4 ms par image en moyenne, 10,4 ms au pire moment ; image identique au pixel près avec les limites de WebGL2. Survivant simulé attentif : environ 3 min à pied, 1 min en barque, 0 ou 1 chute. Version web non construite ni essayée.

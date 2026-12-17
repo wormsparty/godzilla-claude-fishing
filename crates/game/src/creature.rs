@@ -7,13 +7,16 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::{light::NotShadowCaster, mesh::MeshTag, prelude::*};
 use render_ink::{InkMaterial, InkStrokes, InkStyle};
-use sim::{Creature, Lance, Mood, STANCE, SeaFrame, SimEvent, SimRng, TICK_RATE, TICK_SECONDS};
+use sim::{
+    Creature, Lance, Mood, Rake, STANCE, SeaFrame, SimEvent, SimRng, TICK_RATE, TICK_SECONDS,
+};
 
 use crate::{
     GameState,
     camera::CameraSystems,
+    config::Config,
     rigged::{Models, Workshop},
-    scene::{SceneSystems, Stage},
+    scene::{Obstacles, SceneSystems, Stage},
     shapes::{Shape, redraw},
     simulation::{Happened, View},
 };
@@ -80,7 +83,8 @@ pub struct Rig {
 
 #[derive(Component)]
 pub struct Foam {
-    splashes: Vec<(Vec2, f32)>,
+    /// Place, age, size.
+    splashes: Vec<(Vec2, f32, f32)>,
     /// Seconds before the sea bursts again, while it rises.
     until_burst: f32,
     random: SimRng,
@@ -97,7 +101,7 @@ impl Plugin for CreaturePlugin {
         app.init_resource::<Tremor>()
             .add_systems(
                 Update,
-                (assemble, pose, shoot, foam)
+                (assemble, pose, shoot, foam, blow_mist)
                     .chain()
                     .after(SceneSystems)
                     .run_if(in_state(GameState::Playing)),
@@ -203,6 +207,21 @@ fn role(name: &str) -> Role {
 
 /// How far the crown is loaded: 0 at rest, 1 when the lances leave.
 fn load(creature: &Creature, tick: f64) -> f32 {
+    let aiming = (creature.rakes.iter())
+        .map(|rake| charge(rake, tick))
+        .fold(0.0, f32::max);
+    aiming.max(volley(creature, tick))
+}
+
+/// Light gathered in the horn of a lance that comes down, 0 to 1 and back.
+fn charge(rake: &Rake, tick: f64) -> f32 {
+    let length = (rake.start_tick - rake.mark_tick).max(1) as f64;
+    let rise = ((tick - rake.mark_tick as f64) / length).clamp(0.0, 1.0) as f32;
+    let since = ((tick - rake.end_tick as f64) as f32 * TICK_SECONDS).max(0.0);
+    smooth(rise) * (1.0 - since * 3.0).max(0.0)
+}
+
+fn volley(creature: &Creature, tick: f64) -> f32 {
     if creature.mood != Mood::Lancing {
         return 0.0;
     }
@@ -320,6 +339,14 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
     lean.x += 6.0 * shift;
     lean.y = 0.9 * breath - 2.5 * (raised[0] + raised[1]) - 1.5 * inhale + 2.0 * cry;
     lean.z += 4.0 * inhale - 5.0 * cry;
+    // Its whole height goes with the hand that rises, then falls with it.
+    let rear = if creature.mood == Mood::Striking {
+        smooth(((raised_height(&soles, floor, creature) - 14.0) / 34.0).clamp(0.0, 1.0))
+    } else {
+        0.0
+    };
+    lean.y += 7.0 * rear;
+    lean.z += 8.0 * rear;
     let swing = (soles[0].z - soles[1].z) * 0.0035;
 
     let mut placed: Vec<(Quat, Vec3)> = vec![(Quat::IDENTITY, Vec3::ZERO); rig.bones.len()];
@@ -331,7 +358,9 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
         placed[index] = match bone.role {
             Role::Root => (Quat::from_rotation_z(-0.03 * shift), at + lean),
             Role::Chest => {
-                let pitch = 0.015 * breath - 0.05 * inhale + 0.05 * cry - 0.12 * bow + 0.03 * load;
+                let pitch = 0.015 * breath - 0.05 * inhale + 0.05 * cry - 0.12 * bow
+                    + 0.03 * load
+                    + 0.14 * rear;
                 (
                     parent * Quat::from_euler(EulerRot::YXZ, swing, pitch, 0.0),
                     at,
@@ -411,6 +440,14 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
     placed
 }
 
+/// Height of the hand that strikes, above the ground.
+fn raised_height(soles: &[Vec3; 4], floor: f32, creature: &Creature) -> f32 {
+    creature.striker.map_or(0.0, |hand| {
+        let hand = usize::from(hand) % 4;
+        soles[hand].y + floor - creature.feet[hand].to.y
+    })
+}
+
 fn pose(
     view: Res<View>,
     style: Res<InkStyle>,
@@ -486,11 +523,30 @@ fn shoot(
         for horn in 1..=6 {
             let Some(at) = tip(horn) else { continue };
             let flash = kick(creature, horn, tick);
+            let aim = (creature.rakes.iter())
+                .filter(|rake| usize::from(rake.horn) + 1 == horn)
+                .map(|rake| charge(rake, tick))
+                .fold(0.0, f32::max);
+            // The horn that aims shines more than the others.
+            let load = load * 0.35 + 1.3 * aim + 0.65 * volley(creature, tick);
             let size =
                 3.4 * load * (1.0 + 0.25 * (tick as f32 * 0.9 + horn as f32).sin()) + 9.0 * flash;
             if size > 0.1 {
                 shape.diamond(at, size);
             }
+        }
+        for rake in &creature.rakes {
+            let (Some(at), Some(from)) = (rake.at(tick), tip(usize::from(rake.horn) + 1)) else {
+                continue;
+            };
+            let to = Vec3::new(at.x, 0.0, at.y);
+            let age = (tick - rake.start_tick as f64) as f32 * TICK_SECONDS;
+            let left = (rake.end_tick as f64 - tick) as f32 * TICK_SECONDS;
+            let wide = (age * 14.0).min(1.0) * (left * 9.0).min(1.0);
+            let wide = wide * (1.0 + 0.16 * (tick as f32 * 1.7).sin());
+            let near = |at: Vec3| 1.0f32.max(0.0022 * at.distance(eye)) * wide;
+            shape.tube(8, &[(from, 1.6 * near(from)), (to, 1.1 * near(to))]);
+            shape.diamond(to + Vec3::Y * 1.5, 3.2 * wide);
         }
         for lance in &creature.lances {
             let Some(from) = tip(usize::from(lance.horn) + 1) else {
@@ -594,15 +650,23 @@ fn foam(
     mut events: MessageReader<Happened>,
     mut sheets: Query<(&mut Foam, &Mesh3d, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
+    camera: Query<&Transform, With<Camera3d>>,
 ) {
+    let eye = (camera.single()).map_or(Vec2::INFINITY, |camera| camera.translation.xz());
     const LIFE: f32 = 3.4;
     const SPIKES: usize = 13;
     let Ok((mut foam, mesh, mut visibility)) = sheets.single_mut() else {
         return;
     };
     for Happened(event) in events.read() {
-        if let SimEvent::FootFell { foot: 0 | 1, at } = event {
-            foam.splashes.push((at.xz(), 0.0));
+        match event {
+            SimEvent::FootFell { foot: 0 | 1, at } => foam.splashes.push((at.xz(), 0.0, 1.0)),
+            SimEvent::Struck(at) => {
+                foam.splashes.push((at.xz(), 0.0, 1.5));
+                foam.splashes.push((at.xz(), -0.35, 1.15));
+            }
+            SimEvent::Crashed { at, afloat: true } => foam.splashes.push((at.xz(), 0.0, 0.24)),
+            _ => {}
         }
     }
     let rising = (view.current.creature.as_ref()).filter(|creature| creature.mood == Mood::Rising);
@@ -616,13 +680,15 @@ fn foam(
             let reach = foam
                 .random
                 .range(14.0, 18.0 + 30.0 * smooth(1.0 - sunk / 152.0));
-            foam.splashes.push((creature.position + out * reach, 0.0));
+            foam.splashes
+                .push((creature.position + out * reach, 0.0, 1.0));
         }
     }
-    for (_, age) in &mut foam.splashes {
+    for (_, age, _) in &mut foam.splashes {
         *age += time.delta_secs();
     }
-    foam.splashes.retain(|(_, age)| *age < LIFE);
+    foam.splashes
+        .retain(|(_, age, size)| *age < LIFE * size.clamp(0.5, 1.0));
 
     let mut shape = Shape::default();
     if let Some(creature) = &view.current.creature {
@@ -661,16 +727,19 @@ fn foam(
                 &mut random,
             );
         }
-        for (number, (at, age)) in foam.splashes.iter().enumerate() {
-            let t = age / LIFE;
+        for (number, (at, age, scale)) in foam.splashes.iter().enumerate() {
+            if *age < 0.0 {
+                continue;
+            }
+            let t = age / (LIFE * scale.clamp(0.5, 1.0));
             let mut random = SimRng::new((at.x * 7.0 + at.y) as i64 as u64 + number as u64);
-            let front = 17.0 + 11.0 * age;
+            let front = scale * (17.0 + 11.0 * age);
             add_ring(
                 &mut shape,
                 &sea,
                 *at,
                 front,
-                front + 7.0 * (1.0 - t),
+                front + scale * 7.0 * (1.0 - t),
                 &mut random,
             );
             // Crown of water: up at once, then falling back.
@@ -682,20 +751,25 @@ fn foam(
                             TAU * (i as f32 + random.range(-0.3, 0.3)) / (2 * SPIKES) as f32;
                         let out = Vec2::from_angle(angle);
                         let high = size
+                            * scale
                             * rise
                             * if i % 2 == 0 {
                                 random.range(15.0, 30.0)
                             } else {
                                 random.range(3.0, 9.0)
                             };
-                        let foot = *at + out * reach * (19.0 + 9.0 * t);
-                        let tip = foot + out * (2.0 + 0.45 * high);
+                        let foot = *at + out * reach * *scale * (19.0 + 9.0 * t);
+                        let tip = foot + out * (2.0 * scale + 0.45 * high);
                         let base = sea.height(foot) - 1.0;
                         (foot.extend(base).xzy(), tip.extend(base + high).xzy())
                     })
                     .collect();
                 for i in 0..points.len() {
                     let (a, b) = (points[i], points[(i + 1) % points.len()]);
+                    // Nothing right in front of the eye.
+                    if a.0.xz().distance(eye) < 9.0 {
+                        continue;
+                    }
                     shape.leaf(&[a.0, b.0, b.1, a.1], Vec3::Y);
                 }
             }
@@ -704,8 +778,28 @@ fn foam(
     redraw(shape, mesh, &mut visibility, &mut meshes);
 }
 
+/// Strength left at some distance, for what is not immense.
+fn close(at: Vec2, ear: Vec3, strength: f32, near: f32) -> f32 {
+    strength / (1.0 + (at.distance(ear.xz()) / near).powi(2))
+}
+
+/// Its cry blows the mist away, which comes back slowly.
+fn blow_mist(config: Res<Config>, view: Res<View>, mut style: ResMut<InkStyle>) {
+    let blown = (view.current.creature.as_ref())
+        .filter(|_| view.current.act.act >= sim::Act::Devastation)
+        .filter(|creature| creature.mood == Mood::Crying)
+        .map_or(0.0, |creature| {
+            cry((view.current.tick - creature.since_tick) as f32 * TICK_SECONDS)
+        });
+    let haze = config.ink.style.haze * (1.0 + 0.9 * blown);
+    if style.haze != haze {
+        style.haze = haze;
+    }
+}
+
 fn tremble(
     time: Res<Time>,
+    obstacles: Res<Obstacles>,
     view: Res<View>,
     mut tremor: ResMut<Tremor>,
     mut events: MessageReader<Happened>,
@@ -719,6 +813,22 @@ fn tremble(
             SimEvent::FootFell { foot, at } => (*at, if *foot < 2 { 0.011 } else { 0.005 }),
             SimEvent::CriedOut(at) => (*at, 0.008),
             SimEvent::Unleashed => (crate::scene::WAVE_ORIGIN, 0.012),
+            SimEvent::Struck(at) => (*at, 0.026),
+            SimEvent::Raked { from, to } => {
+                let at = from.lerp(*to, 0.5);
+                // Only felt from close.
+                (Vec3::new(at.x, 0.0, at.y), close(at, ear, 0.012, 40.0))
+            }
+            SimEvent::Cracked(solid) | SimEvent::Crumbled { solid, .. } => {
+                let Some(solid) = obstacles.0.solids.get(usize::from(*solid)) else {
+                    continue;
+                };
+                let strong = matches!(event, SimEvent::Crumbled { .. });
+                let strength = if strong { 0.022 } else { 0.006 };
+                let at = solid.center;
+                (Vec3::new(at.x, 2.0, at.y), close(at, ear, strength, 45.0))
+            }
+            SimEvent::Crashed { at, .. } => (*at, close(at.xz(), ear, 0.016, 14.0)),
             _ => continue,
         };
         let distance = at.distance(ear);

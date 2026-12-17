@@ -146,6 +146,9 @@ pub struct HintTexts {
     pub slack: String,
     pub lean: String,
     pub notebook: String,
+    pub lighthouse: String,
+    pub hold: String,
+    pub face: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -154,6 +157,10 @@ pub struct LostTexts {
     pub unhooked: String,
     pub missed: String,
     pub spooked: String,
+    pub burned: String,
+    pub crushed: String,
+    pub swept: String,
+    pub capsized: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]

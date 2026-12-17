@@ -1,7 +1,7 @@
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
-use crate::{Act, BoatId, PlayerId, Species};
+use crate::{Act, BoatId, Cause, PlayerId, Species};
 
 /// Something that happened during a tick, for rendering, sound and camera.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -59,4 +59,26 @@ pub enum SimEvent {
     },
     /// The creature cries out; the place is that of its head, more or less.
     CriedOut(Vec3),
+    /// A hand comes down as a blow.
+    Struck(Vec3),
+    /// A lance begins to burn a line on the ground or on the sea.
+    Raked {
+        from: Vec2,
+        to: Vec2,
+    },
+    /// A building cracks, then falls, then its top hits the street. Index in [`crate::Bay::solids`].
+    Cracked(u16),
+    Toppled(u16),
+    Crumbled {
+        solid: u16,
+        at: Vec3,
+    },
+    /// A stone lands, or wreckage that will float.
+    Crashed {
+        at: Vec3,
+        afloat: bool,
+    },
+    Downed(PlayerId, Cause),
+    /// Back at the last safe place, looking that way.
+    Recovered(PlayerId, f32),
 }

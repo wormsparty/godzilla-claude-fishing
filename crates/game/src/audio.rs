@@ -11,6 +11,7 @@ use crate::{
     camera::CameraSystems,
     config::{AudioConfig, Config},
     input::LocalPlayer,
+    ruin,
     scene::Obstacles,
     simulation::{Happened, View},
     ui::Page,
@@ -93,7 +94,7 @@ const LOOPS: [(Loop, &str); 20] = [
     (Loop::Choir, "danger_choir"),
 ];
 
-const SHOTS: [&str; 28] = [
+const SHOTS: [&str; 38] = [
     "radio_tuning",
     "gull_1",
     "gull_2",
@@ -113,6 +114,16 @@ const SHOTS: [&str; 28] = [
     "giant_call",
     "giant_rise",
     "lance",
+    "wall_crack",
+    "collapse",
+    "rubble",
+    "giant_strike",
+    "lance_charge",
+    "scorch",
+    "rock_impact",
+    "rock_splash",
+    "glass",
+    "down",
     "flock",
     "danger_drop",
     "step_wood_1",
@@ -169,6 +180,8 @@ struct Sounds {
     /// Tick at which the omens began, before 0 when the game starts later.
     omens: Option<i64>,
     called: bool,
+    /// Announcement of the last lance heard.
+    marked: Option<u64>,
 }
 
 pub struct SoundPlugin;
@@ -202,6 +215,7 @@ fn load(mut commands: Commands, assets: Res<AssetServer>) {
         coming: Vec::new(),
         omens: None,
         called: false,
+        marked: None,
     });
 }
 
@@ -330,6 +344,20 @@ fn react(
             .and_then(|player| player.rod.float())
             .map_or_else(|| body(id), |at| Vec3::new(at.x, 0.0, at.y))
     };
+    let place = |solid: u16| {
+        let solid = obstacles.0.solids.get(usize::from(solid))?;
+        Some(Vec3::new(solid.center.x, 6.0, solid.center.y))
+    };
+    // One hears where the light gathers, before it burns.
+    if let Some(creature) = &view.current.creature {
+        let marked = creature.rakes.iter().map(|rake| rake.mark_tick).max();
+        if let Some(marked) = marked.filter(|marked| sounds.marked.is_none_or(|at| *marked > at)) {
+            sounds.marked = Some(marked);
+            let from = Vec3::new(creature.position.x, 110.0, creature.position.y);
+            let (heard, pan) = ear.hear(from, 600.0);
+            sounds.play(&audio, "lance_charge", 0.6 * heard * volume, pan);
+        }
+    }
     for Happened(event) in events.read() {
         let giant = match event {
             SimEvent::FootFell { foot, at } => Some(match foot {
@@ -345,8 +373,37 @@ fn react(
                 let along = (ear.at - from).dot(*towards).max(0.0);
                 ("lance", 0.65, from + *towards * along, 420.0)
             }),
+            SimEvent::Struck(at) => Some(("giant_strike", 1.0, *at, 700.0)),
+            SimEvent::Raked { from, to } => {
+                // Heard from where it passes closest.
+                let along = *to - *from;
+                let share = (ear.at.xz() - *from).dot(along) / along.length_squared().max(1.0);
+                let at = *from + along * share.clamp(0.0, 1.0);
+                Some(("scorch", 0.9, Vec3::new(at.x, 0.0, at.y), 90.0))
+            }
+            SimEvent::Cracked(solid) => place(*solid).map(|at| ("wall_crack", 0.8, at, 70.0)),
+            SimEvent::Toppled(solid) => place(*solid).map(|at| ("collapse", 1.0, at, 130.0)),
+            SimEvent::Crumbled { at, .. } => Some(("rubble", 0.8, *at, 70.0)),
+            SimEvent::Crashed { at, afloat: true } => Some(("rock_splash", 0.9, *at, 60.0)),
+            SimEvent::Crashed { at, .. } => Some(("rock_impact", 1.0, *at, 50.0)),
             _ => None,
         };
+        // The cry goes through the town, and takes its windows.
+        if let SimEvent::CriedOut(from) = event
+            && view.current.act.act >= Act::Devastation
+            && let Some(at) = (view.current.havoc.buildings.iter())
+                .filter_map(|building| place(building.solid))
+                .min_by(|a, b| a.distance(ear.at).total_cmp(&b.distance(ear.at)))
+        {
+            let late = ruin::GLASS_DELAY + at.distance(*from).max(1.0) / SPEED_OF_SOUND;
+            sounds.coming.push(Coming {
+                name: "glass",
+                late,
+                gain: 0.8,
+                from: at,
+                near: 60.0,
+            });
+        }
         if let Some((name, gain, from, near)) = giant {
             let mut late = from.distance(ear.at) / SPEED_OF_SOUND;
             // One watches its mouth open: a late cry looks like a mistake.
@@ -393,6 +450,7 @@ fn react(
                 sounds.play(&audio, "danger_drop", gain, 0.0);
                 continue;
             }
+            SimEvent::Downed(id, _) => ("down", 1.0, body(id), 12.0),
             SimEvent::Sipped(id) => ("coffee", 0.7, body(id), 10.0),
             SimEvent::RadioTuned(..) => ("radio_tuning", 0.6, obstacles.0.comforts.radio, 8.0),
             SimEvent::Sat(id) | SimEvent::Stood(id) => ("step_wood_1", 0.5, body(id), 10.0),

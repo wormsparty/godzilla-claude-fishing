@@ -170,13 +170,6 @@ pub(crate) fn direct(
     let rules = &config.story;
     let tick = tick.0;
     let since = seconds(act.since_tick, tick as f64);
-    let mut begin = |act: &mut ActState, next: Act| {
-        *act = ActState {
-            act: next,
-            since_tick: tick,
-        };
-        events.0.push(SimEvent::ActStarted(next));
-    };
     match act.act {
         Act::Calm => {
             let (shortest, longest) = rules.calm;
@@ -185,7 +178,7 @@ pub(crate) fn direct(
                 .iter()
                 .any(|(_, angler)| matches!(angler.rod, Rod::Fighting(_) | Rod::Showing { .. }));
             if ((satisfied || since >= longest) && !busy) || since >= longest + PATIENCE {
-                begin(&mut act, Act::Omens);
+                events.0.push(act.begin(Act::Omens, tick));
             }
         }
         Act::Omens => {
@@ -194,7 +187,7 @@ pub(crate) fn direct(
                 .iter()
                 .any(|(_, angler)| angler.rod.float().is_some());
             if (since >= shortest && fishing) || since >= longest {
-                begin(&mut act, Act::Emergence);
+                events.0.push(act.begin(Act::Emergence, tick));
                 // At once: the line must not be brought in meanwhile.
                 snag(&mut anglers);
             }
@@ -244,6 +237,12 @@ pub(crate) fn direct(
             {
                 story.drop_tick = Some(tick);
                 events.0.push(SimEvent::Unleashed);
+            }
+            // The sky has been torn: it sets off for the town.
+            if story.drop_tick.is_some()
+                && creature.is_some_and(|creature| creature.mood == Mood::Walking)
+            {
+                events.0.push(act.begin(Act::Devastation, tick));
             }
         }
         _ => {}

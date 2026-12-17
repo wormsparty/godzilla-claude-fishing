@@ -28,9 +28,12 @@ const BREAKWATER: [Vec2; 5] = [
     Vec2::new(56.0, -204.0),
     Vec2::new(22.0, -226.0),
 ];
+pub(crate) const LIGHTHOUSE: Vec2 = BREAKWATER[4];
 /// Level areas: centre, half size.
-const TOWN: (Vec2, Vec2) = (Vec2::new(18.0, 220.0), Vec2::new(92.0, 84.0));
+pub(crate) const TOWN: (Vec2, Vec2) = (Vec2::new(18.0, 220.0), Vec2::new(92.0, 84.0));
 const DEPOT: (Vec2, Vec2) = (Vec2::new(132.0, 108.0), Vec2::new(20.0, 22.0));
+/// Side of the lighthouse where a boat can land: sheltered by the breakwater.
+pub const LANDING: Vec2 = Vec2::new(-0.342_02, 0.939_69);
 /// Limits of the walkable land and of the navigable sea.
 const LAND_LIMIT: (Vec2, Vec2) = (Vec2::new(-330.0, -260.0), Vec2::new(330.0, 360.0));
 pub(crate) const SEA_LIMIT: (Vec2, Vec2) = (Vec2::new(-360.0, -560.0), Vec2::new(360.0, 200.0));
@@ -45,13 +48,21 @@ pub enum SolidKind {
     Stairs,
     LighthouseBase,
     Lighthouse,
-    Building { floors: u32 },
+    Building {
+        floors: u32,
+    },
     Shed,
     Tank,
     Crate,
     Bench,
     Tree,
-    Rock { seed: u64 },
+    Rock {
+        seed: u64,
+    },
+    /// Piece of a fallen building.
+    Debris {
+        seed: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -245,6 +256,14 @@ impl Bay {
             BREAKWATER_TOP + 0.3,
         );
         self.disc(SolidKind::Lighthouse, end, 3.4, 0.0, BREAKWATER_TOP + 30.3);
+        // Landing stage towards the bay, and its steps.
+        let out = LANDING;
+        for (from, to, top) in [(6.0, 10.4, 2.45), (10.4, 11.2, 2.0), (11.2, 12.0, 1.55)] {
+            let line = (end + out * from, end + out * to);
+            self.span(SolidKind::Stairs, line, 3.4, -4.0, top);
+        }
+        let line = (end + out * 12.0, end + out * 16.0);
+        self.span(SolidKind::Stairs, line, 6.0, -6.0, 1.15);
     }
 
     /// Bench facing the sea, a crate on each side: radio on the right, coffee on the left.
@@ -468,6 +487,15 @@ impl Bay {
         (
             Vec3::new(at.x, PIER_TOP, at.y),
             ops::atan2(-along.x, -along.y),
+        )
+    }
+
+    /// Start of a player in the last acts: at the foot of the lighthouse.
+    pub(crate) fn lighthouse_start(&self, index: u8) -> (Vec3, f32) {
+        let at = LIGHTHOUSE + LANDING.rotate(Vec2::from_angle(-0.5 - 0.2 * f32::from(index))) * 6.5;
+        (
+            Vec3::new(at.x, BREAKWATER_TOP + 0.3, at.y),
+            ops::atan2(-LANDING.x, -LANDING.y),
         )
     }
 

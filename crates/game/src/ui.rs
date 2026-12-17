@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use render_ink::InkPalette;
-use sim::{Catch, Lure, Offer, Rod, SimEvent, Species};
+use sim::{Act, Catch, Cause, Lure, Offer, Rod, SimEvent, Species};
 
 use crate::{
     GameState,
@@ -20,6 +20,10 @@ use crate::{
 const LEARNT: u32 = 2;
 /// Seconds an explanation stays after losing a fish.
 const REGRET: f32 = 4.5;
+/// Seconds the way to go is shown.
+const WAY: f32 = 12.0;
+/// A great wave is announced when it is closer than this, in seconds, and higher, in metres.
+const WAVE: (f32, f32) = (2.6, 1.2);
 
 pub struct UiPlugin;
 
@@ -39,6 +43,7 @@ impl Plugin for UiPlugin {
                         show_catch,
                         show_gauge,
                         show_pause,
+                        close_shutter,
                         write_page,
                     ),
                     paint,
@@ -70,6 +75,8 @@ struct Memory {
     caught: u32,
     read: bool,
     regret: Option<(Regret, f32)>,
+    /// Seconds during which the way to go is still said.
+    way: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -78,6 +85,7 @@ enum Regret {
     Unhooked,
     Missed,
     Spooked,
+    Lost(Cause),
 }
 
 /// Colour of the palette, as an index: ink, shadow, main, light.
@@ -118,6 +126,9 @@ struct GaugeBox;
 struct GaugeFill;
 #[derive(Component)]
 struct PauseBox;
+/// Ink that closes over the image, from above or from below.
+#[derive(Component)]
+struct Shutter;
 #[derive(Component)]
 struct PageBox;
 #[derive(Component)]
@@ -207,9 +218,12 @@ fn spawn(
                         align_items: AlignItems::Center,
                         column_gap: vh(1.2),
                         padding: UiRect::new(vh(0.7), vh(1.2), vh(0.6), vh(0.6)),
+                        border: UiRect::all(vh(0.25)),
                         ..default()
                     }),
                     paper(),
+                    Frame(0),
+                    BorderColor::default(),
                 )
             };
             column.spawn((label(), HintBox)).with_children(|row| {
@@ -275,6 +289,24 @@ fn spawn(
             card.spawn((text(true, 2.6, 1), CatchLength));
             card.spawn((text(false, 2.1, 0), CatchNote));
         });
+
+    for (top, bottom) in [(Val::ZERO, Val::Auto), (Val::Auto, Val::ZERO)] {
+        commands.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top,
+                bottom,
+                width: Val::Percent(100.0),
+                height: Val::ZERO,
+                ..default()
+            },
+            // Under every text.
+            GlobalZIndex(-1),
+            Shutter,
+            Tint::Back(0),
+            BackgroundColor::default(),
+        ));
+    }
 
     commands
         .spawn((
@@ -425,6 +457,7 @@ fn learn(
     mut memory: ResMut<Memory>,
 ) {
     memory.still += time.delta_secs();
+    memory.way -= time.delta_secs();
     if let Some((_, left)) = &mut memory.regret {
         *left -= time.delta_secs();
         if *left <= 0.0 {
@@ -437,6 +470,11 @@ fn learn(
             SimEvent::Unhooked(id) if *id == local.id => Regret::Unhooked,
             SimEvent::MissedBite(id) if *id == local.id => Regret::Missed,
             SimEvent::Spooked(id) if *id == local.id => Regret::Spooked,
+            SimEvent::Downed(id, cause) if *id == local.id => Regret::Lost(*cause),
+            SimEvent::ActStarted(Act::Devastation) => {
+                memory.way = WAY;
+                continue;
+            }
             SimEvent::FloatLanded(id) if *id == local.id => {
                 memory.cast += 1;
                 memory.still = 0.0;
@@ -510,6 +548,11 @@ fn show_offer(
         .filter(|_| {
             view.current.act.act != sim::Act::Emergence || view.current.story.drop_tick.is_some()
         })
+        // Nobody sits down for a coffee under fire.
+        .filter(|offer| {
+            view.current.act.act < Act::Devastation
+                || matches!(offer, Offer::Board(_) | Offer::Land)
+        })
         // Walking is enough to get up: no need to repeat it all along.
         .filter(|offer| player.is_some_and(|p| *offer != Offer::Stand || p.rod.is_idle()));
     for mut node in &mut boxes {
@@ -547,9 +590,31 @@ fn show_message(
         Regret::Unhooked => &texts_of.lost.unhooked,
         Regret::Missed => &texts_of.lost.missed,
         Regret::Spooked => &texts_of.lost.spooked,
+        Regret::Lost(Cause::Burned) => &texts_of.lost.burned,
+        Regret::Lost(Cause::Crushed) => &texts_of.lost.crushed,
+        Regret::Lost(Cause::Swept) => &texts_of.lost.swept,
+        Regret::Lost(Cause::Capsized) => &texts_of.lost.capsized,
     });
     let hint = || -> Option<(Option<Action>, &String)> {
         let player = player?;
+        if view.current.act.act == Act::Devastation && player.downed.is_none() {
+            let at = player.position.xz();
+            let aboard = player.aboard.is_some();
+            // What stays under the feet is no danger.
+            let height = if aboard {
+                WAVE.1
+            } else {
+                WAVE.1.max(player.position.y - 0.3)
+            };
+            let coming = (view.current.sea).next_wave(view.current.tick, at, height);
+            // High above the water, nothing passes.
+            let low = player.position.y < 3.5;
+            if low && coming.is_some_and(|seconds| seconds < WAVE.0) {
+                let text = if aboard { &hints.face } else { &hints.hold };
+                return Some((None, text));
+            }
+            return (memory.way > 0.0).then_some((None, &hints.lighthouse));
+        }
         // Later, the world speaks for itself.
         let calm = view.current.act.act == sim::Act::Calm;
         match player.rod {
@@ -650,6 +715,28 @@ fn show_message(
     }
     for mut text in &mut texts {
         write(&mut text, sentence);
+    }
+}
+
+/// What happens to the body is not shown.
+fn close_shutter(
+    time: Res<Time>,
+    local: Res<LocalPlayer>,
+    view: Res<View>,
+    mut closed: Local<f32>,
+    mut shutters: Query<&mut Node, With<Shutter>>,
+) {
+    let down = (view.current.players.get(usize::from(local.id.0)))
+        .is_some_and(|player| player.downed.is_some());
+    let (wanted, seconds) = if down { (1.0, 0.45) } else { (0.0, 0.6) };
+    let step = time.delta_secs() / seconds;
+    *closed += (wanted - *closed).clamp(-step, step);
+    let eased = *closed * *closed * (3.0 - 2.0 * *closed);
+    let height = Val::Percent(50.5 * eased);
+    for mut node in &mut shutters {
+        if node.height != height {
+            node.height = height;
+        }
     }
 }
 

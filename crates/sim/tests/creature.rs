@@ -1,5 +1,5 @@
 use bevy_math::Vec2;
-use sim::{Act, Creature, Mood, STANCE, Sim, SimEvent, TICK_RATE};
+use sim::{Act, Bay, Creature, Mood, STANCE, Sim, SimEvent, TICK_RATE, bay::SolidKind};
 
 mod common;
 use common::{flat, setup};
@@ -21,16 +21,31 @@ fn the_creature_is_absent_while_one_fishes() {
     assert!(sim.snapshot().creature.is_none());
 }
 
-/// Five minutes of wandering: feet hold, limbs can reach them, the bay is spared.
+/// From the open sea to the town: feet hold, limbs can reach them, the pier and the breakwater are
+/// spared.
 #[test]
 fn it_walks_without_slipping_or_falling() {
     let mut sim = awake();
+    let bay = Bay::new();
     let mut before = creature(&mut sim);
     let (mut steps, mut cries, mut walked) = (0, 0, 0.0);
     for _ in 0..TICK_RATE * 300 {
         for event in sim.step(&[]) {
             match event {
-                SimEvent::FootFell { .. } => steps += 1,
+                SimEvent::FootFell { at, .. } | SimEvent::Struck(at) => {
+                    steps += 1;
+                    for solid in &bay.solids {
+                        if matches!(
+                            solid.kind,
+                            SolidKind::Pier | SolidKind::Breakwater | SolidKind::LighthouseBase
+                        ) {
+                            assert!(
+                                solid.push_out(flat(at), 12.0).is_none(),
+                                "{at} on {solid:?}"
+                            );
+                        }
+                    }
+                }
                 SimEvent::CriedOut(_) => cries += 1,
                 _ => {}
             }
@@ -41,20 +56,26 @@ fn it_walks_without_slipping_or_falling() {
         assert!(down >= 3, "tick {tick}: {down} feet on the ground");
         for (index, (a, b)) in before.feet.iter().zip(&now.feet).enumerate() {
             let (a, b) = (a.at(tick as f64 - 1.0), b.at(tick as f64));
-            assert!(a.distance(b) < 1.2, "foot {index} jumps at tick {tick}");
+            // A blow falls faster than a step.
+            assert!(a.distance(b) < 2.2, "foot {index} jumps at tick {tick}");
             let d = flat(b) - now.position;
             let (sin, cos) = now.yaw.sin_cos();
             let local = Vec2::new(d.x * cos - d.y * sin, d.x * sin + d.y * cos);
             let stretch = local.distance(STANCE[index]);
             assert!(stretch < 32.0, "foot {index}: {stretch} m at tick {tick}");
         }
-        assert!(now.position.y < -320.0, "{}", now.position);
         walked += now.position.distance(before.position);
         before = now;
     }
     assert!(steps > 40, "{steps} steps");
     assert!(cries >= 3, "{cries} cries");
-    assert!(walked > 250.0, "{walked} m");
+    assert!(walked > 400.0, "{walked} m");
+    let end = creature(&mut sim);
+    assert!(
+        end.position.distance(Vec2::new(-18.0, -12.0)) < 12.0,
+        "{}",
+        end.position
+    );
 }
 
 #[test]

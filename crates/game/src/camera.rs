@@ -95,6 +95,10 @@ fn place(
         }
         return;
     }
+    if let Some((eye, target)) = options.eye {
+        *transform = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+        return;
+    }
     if let Some(number) = options.view {
         let (eye, target) = VIEWS[number % VIEWS.len()];
         let turn = Quat::from_rotation_y((options.orbit * time.elapsed_secs()).to_radians());

@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
 use crate::{
-    Bay, BoatId, Buttons, PlayerCommand, PlayerId, Rod, SeaState, SimConfig, SimEvent,
-    TICK_SECONDS,
+    Act, ActState, Bay, BoatId, Buttons, Cause, PlayerCommand, PlayerId, Rod, SeaState, SimConfig,
+    SimEvent, TICK_SECONDS,
     bay::{WADING, around},
     boat::{Boat, SEATS},
     fishing::Angler,
@@ -23,6 +23,10 @@ const CLIMB_SPEED: f32 = 3.5;
 /// Steepest natural slope one can climb: rise over run.
 const SLOPE: f32 = 0.85;
 const GRAVITY: f32 = 9.81;
+/// How hard a wave takes those it reaches, in m/s² for each metre of water.
+const CURRENT: f32 = 24.0;
+/// Standing still for so long, one holds on when a wave passes over. In seconds.
+const HOLD: f32 = 0.3;
 /// From how far one can sit, pour coffee or tune the radio, in metres.
 const ARM: f32 = 1.9;
 /// Largest angle between the look and the thing to use, in radians.
@@ -46,6 +50,21 @@ pub(crate) struct Player {
     pub sip: f32,
     /// What the interaction button would do.
     pub offer: Option<Offer>,
+    /// Since when, and why, one is down.
+    pub downed: Option<(u64, Cause)>,
+    /// Nothing hurts before this tick.
+    pub safe_until: u64,
+    /// Seconds without taking a step.
+    pub still: f32,
+    /// Last safe place, and where one was looking.
+    pub refuge: Option<(Vec3, f32)>,
+}
+
+impl Player {
+    /// Feet apart, holding on: waves pass.
+    pub fn holds(&self) -> bool {
+        self.still > HOLD
+    }
 }
 
 /// Station of the radio on the pier; 0 is silence.
@@ -188,6 +207,14 @@ pub(crate) fn interact(
             command.buttons.contains(Buttons::INTERACT) && !player.held.contains(Buttons::INTERACT);
         player.held = command.buttons;
 
+        player.still = if command.movement.length_squared() > 0.01 {
+            0.0
+        } else {
+            player.still + TICK_SECONDS
+        };
+        if player.downed.is_some() {
+            continue;
+        }
         // Both hands are busy. Nobody gets up either: the fish would win.
         if matches!(angler.rod, Rod::Fighting(_) | Rod::Snagged { .. }) {
             player.offer = None;
@@ -308,10 +335,18 @@ pub(crate) fn walk(
     commands: Res<Commands>,
     config: Res<SimConfig>,
     bay: Res<Bay>,
+    tick: Res<Tick>,
+    act: Res<ActState>,
+    sea: Res<SeaState>,
     mut players: Query<(&Player, &Angler, &mut Body), Without<Aboard>>,
 ) {
+    let wild = act.act >= Act::Devastation && !sea.shocks.is_empty();
+    let frame = wild.then(|| sea.frame(&config.sea, tick.0 as f64));
     let config = &config.player;
     for (player, angler, mut body) in &mut players {
+        if player.downed.is_some() {
+            continue;
+        }
         let command = commands.0.get(&player.id).copied().unwrap_or_default();
         let facing = angler.facing(body.position, command.yaw);
         let max_turn = config.turn_speed * TICK_SECONDS;
@@ -336,7 +371,17 @@ pub(crate) fn walk(
 
         let blend = (config.acceleration * TICK_SECONDS).min(1.0);
         let velocity = Vec2::new(body.velocity.x, body.velocity.z);
-        let velocity = velocity + (wanted - velocity) * blend;
+        let mut velocity = velocity + (wanted - velocity) * blend;
+        if let Some(frame) = &frame {
+            // Water up to the knees slows down, and takes away.
+            let at = Vec2::new(body.position.x, body.position.z);
+            let depth = (frame.height(at) - body.position.y).clamp(0.0, 1.5);
+            if depth > 0.15 {
+                let grip = if player.holds() { 0.12 } else { 1.0 };
+                velocity *= 1.0 - 0.055 * depth;
+                velocity += frame.surge(at) * (grip * depth * CURRENT * TICK_SECONDS);
+            }
+        }
         let from = Vec2::new(body.position.x, body.position.z);
         let to = stride(&bay, from, body.position.y, velocity * TICK_SECONDS);
 

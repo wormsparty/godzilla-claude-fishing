@@ -186,7 +186,18 @@ fn step(
     if let Some(recorder) = &mut runner.recorder {
         recorder.record(&commands);
     }
-    events.write_batch(runner.sim.step(&commands).into_iter().map(Happened));
+    let happened = runner.sim.step(&commands);
+    for event in &happened {
+        // Back up, one looks where the way goes on.
+        if let SimEvent::Recovered(id, yaw) = event
+            && *id == player.id
+            && playback.is_none()
+        {
+            player.command.yaw = *yaw;
+            player.command.pitch = 0.0;
+        }
+    }
+    events.write_batch(happened.into_iter().map(Happened));
     let next = runner.sim.snapshot();
     view.previous = std::mem::replace(&mut view.current, next);
 

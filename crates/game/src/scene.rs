@@ -10,11 +10,11 @@ use bevy::{
 use render_ink::{InkMaterial, InkStrokes};
 use sim::{
     Bay, SimRng,
-    bay::{DEEP, Footprint, STREET, Solid, SolidKind},
+    bay::{DEEP, Footprint, LANDING, STREET, Solid, SolidKind},
 };
 
 use crate::{
-    GameState, birds, boat, creature, figure, furniture, ground,
+    GameState, birds, boat, creature, figure, furniture, ground, ruin,
     shapes::{self, Shape},
     simulation::{SimulationStart, View},
     tackle, water,
@@ -161,6 +161,10 @@ impl Stage<'_, '_, '_> {
         sheet
     }
 
+    pub fn mesh(&mut self, mesh: impl Into<Mesh>) -> Handle<Mesh> {
+        self.meshes.add(mesh)
+    }
+
     /// Same mesh at another place: drawn together.
     fn copy(
         &mut self,
@@ -178,6 +182,7 @@ impl Stage<'_, '_, '_> {
     }
 }
 
+#[derive(Resource, Clone)]
 pub struct Paints {
     pub plain: Handle<InkMaterial>,
     pub medium: Handle<InkMaterial>,
@@ -185,7 +190,7 @@ pub struct Paints {
     pub glass: Handle<InkMaterial>,
     pub dark: Handle<InkMaterial>,
     /// The lightest colour, even in the shade.
-    white: Handle<InkMaterial>,
+    pub white: Handle<InkMaterial>,
     /// Solid ink.
     pub black: Handle<InkMaterial>,
     /// Shines by itself.
@@ -239,6 +244,7 @@ fn spawn(
     birds::spawn(&mut stage, &paints);
     creature::spawn_foam(&mut stage, &paints.white);
     stage.sheet(&paints.lit, None).insert(creature::Beams);
+    ruin::spawn(&mut stage, &paints, view.current.havoc.buildings.len());
     furniture::spawn(&mut stage, &paints, &bay.comforts);
     for state in &view.current.boats {
         boat::spawn(
@@ -250,6 +256,7 @@ fn spawn(
         );
         boat::spawn_wake(&mut stage, &paints.plain, state.id);
     }
+    stage.commands.insert_resource(paints);
 }
 
 fn standing(solid: &Solid, height: f32) -> Transform {
@@ -258,7 +265,7 @@ fn standing(solid: &Solid, height: f32) -> Transform {
 }
 
 /// Half sizes along local x and z.
-fn extent(solid: &Solid) -> Vec2 {
+pub fn extent(solid: &Solid) -> Vec2 {
     match solid.footprint {
         Footprint::Box(half) => half,
         Footprint::Disc(radius) => Vec2::splat(radius),
@@ -331,17 +338,21 @@ fn draw_solids(stage: &mut Stage, paints: &Paints, bay: &Bay) {
             }
             SolidKind::Building { floors } => {
                 let size = Vec3::new(2.0 * half.x, solid.top - STREET - 0.16, 2.0 * half.y);
-                let columns = UVec2::new((size.x / 3.1) as u32, (size.z / 3.1) as u32);
-                let (walls, panes) = shapes::office(size, columns, floors);
+                let (walls, panes) = shapes::office(size, shapes::windows(size), floors, true);
                 let at = standing(solid, STREET + 0.16);
                 let paint = if seed.is_multiple_of(3) {
                     &paints.medium
                 } else {
                     &paints.plain
                 };
-                stage.add(walls, paint, at);
-                stage.add(panes, &paints.glass, at);
+                let whole = || ruin::Whole(index as u16);
+                stage.add(walls.mesh(), paint, at).insert(whole());
+                stage
+                    .add(panes.mesh(), &paints.glass, at)
+                    .insert((whole(), ruin::Panes));
             }
+            // Only after a fall: see `ruin.rs`.
+            SolidKind::Debris { .. } => {}
             SolidKind::Shed => draw_shed(stage, paints, solid),
             SolidKind::Tank => {
                 let base = bay.terrain(solid.center);
@@ -568,7 +579,11 @@ fn riprap(solid: &Solid, seed: u64) -> Mesh {
             let mut angle = 0.0;
             while angle < std::f32::consts::TAU {
                 let out = radius * 1.08 + random.range(0.2, 2.0);
-                block(solid.center + Vec2::from_angle(angle) * out, &mut random);
+                let side = Vec2::from_angle(angle);
+                // Nothing under the landing stage.
+                if side.dot(LANDING) < 0.94 {
+                    block(solid.center + side * out, &mut random);
+                }
                 angle += random.range(0.9, 1.8) / out;
             }
         }
@@ -698,12 +713,15 @@ fn draw_backdrop(stage: &mut Stage, paints: &Paints, bay: &Bay) {
                     Vec3::new(width * 0.4, height * 0.1, width * 0.3),
                 );
             }
-            stage.add(
-                tower.mesh(),
-                &paints.plain,
-                Transform::from_xyz(x, base, z)
-                    .with_rotation(Quat::from_rotation_y(random.range(-0.3, 0.3))),
-            );
+            let rest = Transform::from_xyz(x, base, z)
+                .with_rotation(Quat::from_rotation_y(random.range(-0.3, 0.3)));
+            stage
+                .add(tower.mesh(), &paints.plain, rest)
+                .insert(ruin::Tower {
+                    number: (row * 13 + i) as u32,
+                    height,
+                    rest,
+                });
         }
     }
     for (x, z, radius, height) in [

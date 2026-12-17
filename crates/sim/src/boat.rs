@@ -5,7 +5,7 @@ use bevy_math::{Quat, Vec2, Vec3, ops};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Bay, PlayerId, SeaState, SimConfig, TICK_SECONDS,
+    Bay, Havoc, PlayerId, SeaState, SimConfig, TICK_SECONDS,
     bay::SEA_LIMIT,
     player::{Aboard, Commands, Player},
     sea::SeaFrame,
@@ -38,6 +38,10 @@ const FLOATS: [Vec3; 6] = [
 /// At rest, the origin of the boat is at the surface.
 const DRAUGHT: f32 = 0.26;
 const GRAVITY: f32 = 9.81;
+/// How hard the slope of a wave turns the hull aside, and rolls it once it is steep enough.
+const SWERVE: f32 = 1.6;
+const CAPSIZE: f32 = 150.0;
+const STEEP: f32 = 0.2;
 /// How fast the hull follows the water, in 1/s.
 const HEAVE_DAMPING: f32 = 8.0;
 /// Squared radii of gyration: pitch, yaw, roll.
@@ -58,6 +62,12 @@ pub(crate) struct Boat {
     pub throttle: f32,
     /// Where it was left, when nobody holds the tiller.
     pub mooring: Option<(Vec2, f32)>,
+    /// When it capsized or was hit.
+    pub lost_tick: Option<u64>,
+    /// Waves cannot roll it over before this tick.
+    pub safe_until: u64,
+    /// Last safe place.
+    pub refuge: Option<Vec2>,
 }
 
 impl Boat {
@@ -70,6 +80,26 @@ impl Boat {
             spin: Vec3::ZERO,
             throttle: 0.0,
             mooring: Some((at, yaw)),
+            lost_tick: None,
+            safe_until: 0,
+            refuge: None,
+        }
+    }
+
+    /// 1 upright, 0 on its side.
+    pub fn up(&self) -> f32 {
+        (self.rotation * Vec3::Y).y
+    }
+
+    /// Puts it back on the water, at rest.
+    pub fn right(&mut self, at: Vec2, yaw: f32, level: f32) {
+        self.position = Vec3::new(at.x, level, at.y);
+        self.rotation = Quat::from_rotation_y(yaw);
+        self.velocity = Vec3::ZERO;
+        self.spin = Vec3::ZERO;
+        self.throttle = 0.0;
+        if self.mooring.is_some() {
+            self.mooring = Some((at, yaw));
         }
     }
 
@@ -86,6 +116,7 @@ impl Boat {
         &mut self,
         config: &SimConfig,
         drive: Option<Vec2>,
+        safe: bool,
         before: &SeaFrame,
         now: &SeaFrame,
         bay: &Bay,
@@ -139,6 +170,16 @@ impl Boat {
         push -= bow * (ahead * (rules.drag + rules.drag_squared * ahead.abs()) * wet);
         push -= starboard * (aside * rules.keel * wet);
 
+        // A wave pushes back, turns the hull along its crest, and rolls it over from the side.
+        let surge = now.surge(self.flat());
+        let surge = Vec3::new(surge.x, 0.0, surge.y);
+        push += surge * (GRAVITY * 0.7 * wet);
+        twist.y += bow.cross(surge).y * SWERVE;
+        let side = surge.dot(starboard);
+        if !safe {
+            twist += bow * ((side.abs() - STEEP).max(0.0).copysign(side) * CAPSIZE);
+        }
+
         // The tiller bites with speed, and a little with the wash of the propeller.
         let bite = (ahead / 4.5).clamp(-0.7, 1.0) + self.throttle * 0.3;
         let turn = -wanted.x * rules.turn_rate * bite;
@@ -164,6 +205,25 @@ impl Boat {
         self.position += self.velocity * dt;
         self.rotation = (Quat::from_scaled_axis(self.spin * dt) * self.rotation).normalize();
         self.collide(bay, now);
+    }
+
+    /// Wreckage on the way stops the hull, more or less.
+    fn bump(&mut self, at: Vec2, radius: f32) {
+        for z in BUMPERS {
+            let arm = self.rotation * Vec3::new(0.0, 0.0, z);
+            let d = self.flat() + Vec2::new(arm.x, arm.z) - at;
+            let gap = radius + BUMPER_RADIUS - d.length();
+            if gap > 0.0 {
+                let out = d.normalize_or(Vec2::X);
+                let out = Vec3::new(out.x, 0.0, out.y);
+                self.position += out * gap;
+                let speed = self.velocity.dot(out);
+                if speed < 0.0 {
+                    self.velocity -= out * (speed * 1.2);
+                    self.spin.y -= arm.cross(out).y * speed * 0.15;
+                }
+            }
+        }
     }
 
     fn collide(&mut self, bay: &Bay, sea: &SeaFrame) {
@@ -199,6 +259,7 @@ impl Boat {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sail(
     tick: Res<Tick>,
     config: Res<SimConfig>,
@@ -206,6 +267,7 @@ pub(crate) fn sail(
     sea: Res<SeaState>,
     commands: Res<Commands>,
     crew: Query<(&Player, &Aboard)>,
+    havoc: Res<Havoc>,
     mut boats: Query<&mut Boat>,
 ) {
     let before = sea.frame(&config.sea, tick.0 as f64 - 1.0);
@@ -215,12 +277,22 @@ pub(crate) fn sail(
             .iter()
             .find(|(_, aboard)| aboard.boat == boat.id && aboard.seat == 0)
             .map(|(player, _)| player.id);
-        let drive = pilot.map(|id| commands.0.get(&id).map_or(Vec2::ZERO, |c| c.movement));
+        let drive = pilot.map(|id| {
+            (commands.0.get(&id))
+                .filter(|_| boat.lost_tick.is_none())
+                .map_or(Vec2::ZERO, |c| c.movement)
+        });
         if drive.is_some() {
             boat.mooring = None;
         } else if boat.mooring.is_none() {
             boat.mooring = Some((boat.flat(), boat.heading()));
         }
-        boat.advance(&config, drive, &before, &now, &bay);
+        let safe = tick.0 < boat.safe_until;
+        boat.advance(&config, drive, safe, &before, &now, &bay);
+        for chunk in &havoc.chunks {
+            if chunk.floats() && tick.0 > chunk.end_tick {
+                boat.bump(Vec2::new(chunk.to.x, chunk.to.z), chunk.radius);
+            }
+        }
     }
 }

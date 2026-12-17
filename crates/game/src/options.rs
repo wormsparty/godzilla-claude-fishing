@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
-use bevy::{math::UVec2, prelude::Resource};
+use bevy::{
+    math::{UVec2, Vec3},
+    prelude::Resource,
+};
 use sim::Act;
 
 use crate::config::PaletteName;
@@ -14,8 +17,10 @@ Options:
   --palette NAME     calm, omens or danger, instead of the act's palette
   --wave NAME        send the colour wave towards this palette at the first tick
   --view N           fixed viewpoint instead of the camera following the player
+  --eye X,Y,Z,X,Y,Z  fixed viewpoint: place of the eye, then what it looks at
   --near DEGREES     close to the player: 0 in front, 90 on their left, 180 behind
   --board NAME       studio with the player's model: sheet, close or play
+  --pace on          draw as fast as possible, and log the time of images every 5 s
   --notebook on      open the notebook
   --orbit DEGREES    turn the fixed viewpoint, in degrees per second
   --record FILE      write a replay of the game when leaving
@@ -46,8 +51,11 @@ pub struct Options {
     pub wave: Option<PaletteName>,
     pub view: Option<usize>,
     pub orbit: f32,
+    /// Eye and target of a fixed camera.
+    pub eye: Option<(Vec3, Vec3)>,
     pub near: Option<f32>,
     pub board: Option<Board>,
+    pub pace: bool,
     pub notebook: bool,
     pub record: Option<PathBuf>,
     pub replay: Option<PathBuf>,
@@ -68,8 +76,10 @@ impl Default for Options {
             wave: None,
             view: None,
             orbit: 0.0,
+            eye: None,
             near: None,
             board: None,
+            pace: false,
             notebook: false,
             record: None,
             replay: None,
@@ -112,6 +122,14 @@ impl Options {
                         .filter(|degrees: &f32| degrees.is_finite())
                         .ok_or_else(invalid)?;
                 }
+                "--eye" => {
+                    let numbers: Vec<f32> =
+                        value.split(',').filter_map(|n| n.parse().ok()).collect();
+                    let [a, b, c, d, e, f] = numbers[..] else {
+                        return Err(invalid());
+                    };
+                    options.eye = Some((Vec3::new(a, b, c), Vec3::new(d, e, f)));
+                }
                 "--near" => options.near = Some(value.parse().map_err(|_| invalid())?),
                 "--board" => {
                     options.board = Some(match value.as_str() {
@@ -121,6 +139,7 @@ impl Options {
                         _ => return Err(invalid()),
                     });
                 }
+                "--pace" => options.pace = value == "on",
                 "--notebook" => options.notebook = value == "on",
                 "--record" => options.record = Some(value.into()),
                 "--replay" => options.replay = Some(value.into()),

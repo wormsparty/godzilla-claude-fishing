@@ -1,7 +1,7 @@
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
-use crate::{CreatureConfig, Species, StoryConfig};
+use crate::{CreatureConfig, HavocConfig, Species, StoryConfig};
 
 /// Tunable rules, read from `assets/config/sim.ron` and stored in replays.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -12,6 +12,7 @@ pub struct SimConfig {
     pub fishing: FishingConfig,
     pub creature: CreatureConfig,
     pub story: StoryConfig,
+    pub havoc: HavocConfig,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
