@@ -413,3 +413,5 @@ Prises pour les téléphones (2026-12-17) :
 - **Vue horizontale :** les navigateurs ne l'imposent qu'en plein écran, après un toucher. Debout, un message le demande et le jeu se met en pause ; sur iPhone, il faut tourner le téléphone soi-même.
 - **Image limitée à 720 lignes sur téléphone**, agrandie par la page (`fit`) : `#screen` est plus petit, puis mis à l'échelle.
 - Une erreur fatale s'affiche à l'écran, et le son s'arrête quand la page est cachée.
+- **Le mode mobile de Firefox sur ordinateur** simule `devicePixelRatio` mais pas `devicePixelContentBoxSize` : les doigts tombaient à côté des boutons. `web/index.html` retire cette mesure en mode tactile ; winit calcule alors la taille lui-même, comme dans Safari.
+- **Cache du navigateur :** GitHub Pages fait garder les fichiers 10 min. Le `.js` et le `.wasm` ont une empreinte dans leur nom ; `web/build.sh` en ajoute une (`?v=`) aux adresses de `assets/`, pour qu'un nouveau jeu ne lise jamais d'anciens réglages.

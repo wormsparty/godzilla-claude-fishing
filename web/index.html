@@ -46,6 +46,10 @@
     const touch = query.get("touch") === "on";
     if (touch) {
       document.documentElement.classList.add("touch");
+      // The phone simulated by Firefox on a computer changes `devicePixelRatio`, but not this size:
+      // the game then believes the image smaller than it is, and fingers miss the buttons.
+      // Without it, winit multiplies the size of the canvas by the ratio, as it does in Safari.
+      delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;
       // Phones have more pixels than their graphics chip can draw in ink: 720 lines are enough.
       const LINES = 720;
       const screen = document.getElementById("screen");
@@ -67,6 +71,16 @@
           await window.screen.orientation.lock("landscape");
         } catch { /* Not allowed here: the message remains. */ }
       });
+    }
+  </script>
+  <script>
+    // The game and its assets must be of the same version. The names of the .js and .wasm change
+    // with their content, not those of the assets: `web/build.sh` writes a digest of them here.
+    const ASSETS = "";
+    if (ASSETS) {
+      const load = window.fetch;
+      window.fetch = (what, ...rest) => load.call(window,
+        typeof what === "string" && what.startsWith("assets/") ? `${what}?v=${ASSETS}` : what, ...rest);
     }
   </script>
   <script>
