@@ -121,6 +121,8 @@ pub struct Texts {
     pub caught: String,
     pub caught_one: String,
     pub species: BTreeMap<Species, SpeciesText>,
+    pub title: String,
+    pub credits: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -131,6 +133,8 @@ pub struct OfferTexts {
     stand: String,
     radio: String,
     coffee: String,
+    winch: String,
+    leave: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -149,6 +153,15 @@ pub struct HintTexts {
     pub lighthouse: String,
     pub hold: String,
     pub face: String,
+    /// The way to each winch, in order.
+    pub winches: [String; sim::riposte::WINCHES],
+    pub harpoon: String,
+    pub far: String,
+    pub wind: String,
+    pub give: String,
+    pub cable: String,
+    pub back: String,
+    pub away: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -161,6 +174,7 @@ pub struct LostTexts {
     pub crushed: String,
     pub swept: String,
     pub capsized: String,
+    pub cable: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -178,6 +192,8 @@ impl Texts {
             Offer::Stand => &self.offers.stand,
             Offer::Radio => &self.offers.radio,
             Offer::Coffee => &self.offers.coffee,
+            Offer::Winch(_) => &self.offers.winch,
+            Offer::Leave => &self.offers.leave,
         }
     }
 

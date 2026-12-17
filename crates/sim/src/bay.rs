@@ -7,7 +7,7 @@ use bevy_ecs::prelude::Resource;
 use bevy_math::{Vec2, Vec3, ops};
 use std::f32::consts::TAU;
 
-use crate::SimRng;
+use crate::{SimRng, riposte::WINCHES};
 
 /// Where the creature will rise, far behind the lighthouse seen from the pier.
 pub const DEEP: Vec3 = Vec3::new(40.0, 0.0, -470.0);
@@ -31,7 +31,12 @@ const BREAKWATER: [Vec2; 5] = [
 pub(crate) const LIGHTHOUSE: Vec2 = BREAKWATER[4];
 /// Level areas: centre, half size.
 pub(crate) const TOWN: (Vec2, Vec2) = (Vec2::new(18.0, 220.0), Vec2::new(92.0, 84.0));
-const DEPOT: (Vec2, Vec2) = (Vec2::new(132.0, 108.0), Vec2::new(20.0, 22.0));
+pub(crate) const DEPOT: (Vec2, Vec2) = (Vec2::new(132.0, 108.0), Vec2::new(20.0, 22.0));
+pub const TANKS: [Vec2; 3] = [
+    Vec2::new(124.0, 98.0),
+    Vec2::new(140.0, 98.0),
+    Vec2::new(132.0, 113.0),
+];
 /// Side of the lighthouse where a boat can land: sheltered by the breakwater.
 pub const LANDING: Vec2 = Vec2::new(-0.342_02, 0.939_69);
 /// Limits of the walkable land and of the navigable sea.
@@ -55,6 +60,8 @@ pub enum SolidKind {
     Tank,
     Crate,
     Bench,
+    /// Foot of a harpoon winch.
+    Winch,
     Tree,
     Rock {
         seed: u64,
@@ -142,6 +149,8 @@ impl Solid {
 pub struct Bay {
     pub solids: Vec<Solid>,
     pub comforts: Comforts,
+    /// Feet of the harpoon winches, and the heading each was built for.
+    pub winches: [(Vec3, f32); WINCHES],
 }
 
 /// What makes waiting pleasant, at the end of the pier.
@@ -166,11 +175,14 @@ impl Bay {
         let mut bay = Self {
             solids: Vec::new(),
             comforts: Comforts::default(),
+            winches: Default::default(),
         };
         bay.build_shore();
         bay.build_town();
         bay.build_port();
         bay.scatter();
+        // Last: what is drawn depends on the rank of each solid.
+        bay.arm();
         bay
     }
 
@@ -347,14 +359,8 @@ impl Bay {
                 STREET + 5.5,
             );
         }
-        for (x, z) in [(124.0, 98.0), (140.0, 98.0), (132.0, 113.0)] {
-            self.disc(
-                SolidKind::Tank,
-                Vec2::new(x, z),
-                6.0,
-                0.0,
-                self.terrain(Vec2::new(x, z)) + 9.0,
-            );
+        for at in TANKS {
+            self.disc(SolidKind::Tank, at, 6.0, 0.0, self.terrain(at) + 9.0);
         }
         let mut random = SimRng::new(9);
         for (x, z) in [
@@ -377,6 +383,26 @@ impl Bay {
                 top: STREET + half * 2.0,
             });
         }
+    }
+
+    /// Three winches that once hauled whalers and wrecks: lighthouse, breakwater, quay.
+    fn arm(&mut self) {
+        let out = LANDING.rotate(Vec2::from_angle(0.75));
+        let along = (BREAKWATER[1] - BREAKWATER[0]).normalize();
+        let inside = Vec2::new(along.y, -along.x);
+        self.winches = [
+            (LIGHTHOUSE + out * 7.1, BREAKWATER_TOP + 0.3, out),
+            (
+                BREAKWATER[0] + along * 22.0 + inside * 1.55,
+                BREAKWATER_TOP,
+                inside,
+            ),
+            (Vec2::new(103.0, 118.6), STREET, Vec2::new(-0.5, -0.86)),
+        ]
+        .map(|(at, floor, out)| {
+            self.disc(SolidKind::Winch, at, 0.55, floor, floor + 1.1);
+            (Vec3::new(at.x, floor, at.y), ops::atan2(-out.x, -out.y))
+        });
     }
 
     /// Trees on the slopes, rocks at the water's edge.
@@ -497,6 +523,12 @@ impl Bay {
             Vec3::new(at.x, BREAKWATER_TOP + 0.3, at.y),
             ops::atan2(-LANDING.x, -LANDING.y),
         )
+    }
+
+    /// Start of a player in the last act: beside the winch of the quay.
+    pub(crate) fn quay_start(&self, index: u8) -> (Vec3, f32) {
+        let (at, _) = self.winches[WINCHES - 1];
+        (at + Vec3::new(1.5 + 1.2 * f32::from(index), 0.0, 1.6), -2.2)
     }
 
     /// The boat is moored along the pier, bow towards the sea.

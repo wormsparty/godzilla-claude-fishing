@@ -4,7 +4,7 @@ use std::{collections::HashMap, time::Duration};
 
 use bevy::prelude::*;
 use bevy_kira_audio::prelude::{Audio, AudioSource, *};
-use sim::{Act, BPM, Rod, SimEvent, SimRng, TICK_RATE, bay::SolidKind};
+use sim::{Act, BPM, Cable, Rod, SimEvent, SimRng, TICK_RATE, bay::SolidKind};
 
 use crate::{
     GameState,
@@ -34,6 +34,8 @@ enum Loop {
     Drag,
     Creak,
     Breath,
+    /// A winch that brings a cable in.
+    Winch,
     /// The calm theme, torn little by little.
     Omen,
     Bass,
@@ -71,7 +73,7 @@ const BARS: f64 = 24.0;
 /// Further than this from the simulation, a layer is put back in time, in seconds.
 const DRIFT: f64 = 0.15;
 
-const LOOPS: [(Loop, &str); 20] = [
+const LOOPS: [(Loop, &str); 21] = [
     (Loop::Guitar, "calm_guitar"),
     (Loop::Piano, "calm_piano"),
     (Loop::Warmth, "calm_warmth"),
@@ -86,6 +88,7 @@ const LOOPS: [(Loop, &str); 20] = [
     (Loop::Drag, "drag"),
     (Loop::Creak, "creak"),
     (Loop::Breath, "giant_breath"),
+    (Loop::Winch, "winch"),
     (Loop::Omen, "radio_omen"),
     (Loop::Bass, "danger_bass"),
     (Loop::Drums, "danger_drums"),
@@ -94,7 +97,7 @@ const LOOPS: [(Loop, &str); 20] = [
     (Loop::Choir, "danger_choir"),
 ];
 
-const SHOTS: [&str; 38] = [
+const SHOTS: [&str; 45] = [
     "radio_tuning",
     "gull_1",
     "gull_2",
@@ -126,6 +129,13 @@ const SHOTS: [&str; 38] = [
     "down",
     "flock",
     "danger_drop",
+    "harpoon",
+    "harpoon_bite",
+    "cable_pull",
+    "cable_snap",
+    "cable_lock",
+    "tank_blast",
+    "great_blast",
     "step_wood_1",
     "step_wood_2",
     "step_wood_3",
@@ -180,6 +190,8 @@ struct Sounds {
     /// Tick at which the omens began, before 0 when the game starts later.
     omens: Option<i64>,
     called: bool,
+    /// The calm theme has begun again, after everything.
+    closing: bool,
     /// Announcement of the last lance heard.
     marked: Option<u64>,
 }
@@ -215,6 +227,7 @@ fn load(mut commands: Commands, assets: Res<AssetServer>) {
         coming: Vec::new(),
         omens: None,
         called: false,
+        closing: false,
         marked: None,
     });
 }
@@ -348,6 +361,11 @@ fn react(
         let solid = obstacles.0.solids.get(usize::from(solid))?;
         Some(Vec3::new(solid.center.x, 6.0, solid.center.y))
     };
+    let winch = |index: u8| {
+        let winches = &obstacles.0.winches;
+        winches[usize::from(index) % winches.len()].0 + Vec3::Y
+    };
+    let trunk = (view.current.creature.as_ref()).map_or(Vec3::ZERO, |creature| creature.trunk());
     // One hears where the light gathers, before it burns.
     if let Some(creature) = &view.current.creature {
         let marked = creature.rakes.iter().map(|rake| rake.mark_tick).max();
@@ -374,6 +392,10 @@ fn react(
                 ("lance", 0.65, from + *towards * along, 420.0)
             }),
             SimEvent::Struck(at) => Some(("giant_strike", 1.0, *at, 700.0)),
+            SimEvent::Harpooned(_) => Some(("harpoon_bite", 0.9, trunk, 320.0)),
+            SimEvent::HarpoonLost(at) => Some(("rock_splash", 0.5, *at, 60.0)),
+            SimEvent::Burst { at, great: false } => Some(("tank_blast", 1.0, *at, 500.0)),
+            SimEvent::Burst { at, great: true } => Some(("great_blast", 1.0, *at, 1200.0)),
             SimEvent::Raked { from, to } => {
                 // Heard from where it passes closest.
                 let along = *to - *from;
@@ -450,6 +472,11 @@ fn react(
                 sounds.play(&audio, "danger_drop", gain, 0.0);
                 continue;
             }
+            SimEvent::Manned(id, _) => ("step_wood_2", 0.8, body(id), 12.0),
+            SimEvent::Fired(index) => ("harpoon", 1.0, winch(*index), 30.0),
+            SimEvent::Pulled(index) => ("cable_pull", 0.8, winch(*index), 26.0),
+            SimEvent::CableBroke(index) => ("cable_snap", 1.0, winch(*index), 30.0),
+            SimEvent::Anchored(index) => ("cable_lock", 1.0, winch(*index), 40.0),
             SimEvent::Downed(id, _) => ("down", 1.0, body(id), 12.0),
             SimEvent::Sipped(id) => ("coffee", 0.7, body(id), 10.0),
             SimEvent::RadioTuned(..) => ("radio_tuning", 0.6, obstacles.0.comforts.radio, 8.0),
@@ -618,12 +645,45 @@ fn mix(
         .drop_tick
         .map_or(0.0, |drop| seconds_since(drop as i64) / BAR);
     let resting = sounds.music > music_plays;
-    let theme = if calm && !resting {
+    let over = story.over_tick.is_some();
+    // The last blast takes the music away. Much later, the first one comes back.
+    let unleashed = unleashed && story.blast_tick.is_none();
+    let theme = if over {
+        music
+    } else if calm && !resting {
         music * covered
     } else {
         0.0
     };
-    let fishing = player.rod.float().is_some() || player.seat.is_some();
+    if over && !sounds.closing && !sounds.loops.is_empty() {
+        sounds.closing = true;
+        for playing in &sounds.loops {
+            if matches!(playing.name, Loop::Guitar | Loop::Piano | Loop::Warmth)
+                && let Some(mut instance) =
+                    (playing.instance.as_ref()).and_then(|handle| instances.get_mut(handle))
+            {
+                instance.seek_to(0.0);
+            }
+        }
+    }
+    let fishing = player.rod.float().is_some() || player.seat.is_some() || over;
+    let cable = view
+        .current
+        .riposte
+        .winches
+        .iter()
+        .zip(&obstacles.0.winches);
+    let (wound, taut) = cable.fold((0.0f32, 0.0f32), |(wound, taut), (winch, (foot, _))| {
+        let Cable::Hooked {
+            winding, tension, ..
+        } = winch.cable
+        else {
+            return (wound, taut);
+        };
+        let heard = ear.hear(*foot, 18.0).0;
+        let wound = wound.max(if winding { heard } else { 0.0 });
+        (wound, taut.max(tension * heard))
+    });
     let boat = player.aboard.and_then(|aboard| {
         view.current
             .boats
@@ -716,8 +776,9 @@ fn mix(
                 });
                 (ambience * heard, 1.0, 1.0)
             }
+            Loop::Winch => (effects * 0.7 * wound, f64::from(1.15 - 0.45 * taut), 0.08),
             Loop::Creak => {
-                let tension = fight.map(|fight| fight.tension).or(snag).unwrap_or(0.0);
+                let tension = fight.map(|fight| fight.tension).or(snag).unwrap_or(taut);
                 let danger = ((tension - 0.62) / 0.4).clamp(0.0, 1.0);
                 (effects * danger, 0.8 + 0.5 * f64::from(danger), 0.08)
             }

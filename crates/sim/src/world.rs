@@ -4,13 +4,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Aboard, Act, ActState, Bay, BoatId, Catch, Cause, Creature, Havoc, Offer, PlayerCommand,
-    PlayerId, Rod, SeaState, Shoal, SimConfig, SimEvent, SimRng, Story,
+    PlayerId, Riposte, Rod, SeaState, Shoal, SimConfig, SimEvent, SimRng, Story,
     boat::{self, Boat},
     creature,
     fishing::{self, Angler, Notebook, Shoals},
     havoc,
     player::{self, Body, Commands, Player, Radio},
-    story,
+    riposte, story,
 };
 
 /// Everything needed to start a game: two sims with the same setup and commands stay identical.
@@ -40,6 +40,8 @@ pub struct PlayerState {
     pub aboard: Option<Aboard>,
     /// Place on the bench of the pier.
     pub seat: Option<u8>,
+    /// Harpoon winch one serves.
+    pub post: Option<u8>,
     pub rod: Rod,
     /// What the interaction button would do.
     pub offer: Option<Offer>,
@@ -79,6 +81,7 @@ pub struct Snapshot {
     pub radio: u8,
     pub creature: Option<Creature>,
     pub havoc: Havoc,
+    pub riposte: Riposte,
 }
 
 /// The simulation, in its own ECS world so that presentation code cannot write to it.
@@ -126,10 +129,10 @@ impl Sim {
         boat.position.y = level;
         world.spawn(boat);
         for index in 0..setup.players {
-            let (position, yaw) = if setup.act > Act::Devastation {
-                bay.lighthouse_start(index)
-            } else {
-                bay.player_start(index)
+            let (position, yaw) = match setup.act {
+                Act::Counterattack => bay.lighthouse_start(index),
+                Act::Exit => bay.quay_start(index),
+                _ => bay.player_start(index),
             };
             world.spawn((
                 Player {
@@ -146,16 +149,21 @@ impl Sim {
         }
 
         if setup.act > Act::Emergence {
-            world.insert_resource(if setup.act > Act::Devastation {
-                Creature::arrived(&bay, 0)
-            } else {
-                Creature::new(&bay, 0)
+            world.insert_resource(match setup.act {
+                Act::Exit => Creature::bound(&bay, 0),
+                Act::Counterattack => Creature::arrived(&bay, 0),
+                _ => Creature::new(&bay, 0),
             });
         }
         world.insert_resource(if setup.act > Act::Devastation {
             Havoc::ruined(&mut bay)
         } else {
             Havoc::new(&bay)
+        });
+        world.insert_resource(if setup.act == Act::Exit {
+            Riposte::complete(&bay)
+        } else {
+            Riposte::new(&bay)
         });
         world.insert_resource(bay);
 
@@ -168,6 +176,8 @@ impl Sim {
                 player::interact,
                 player::walk,
                 creature::live,
+                riposte::serve,
+                riposte::lead,
                 boat::sail,
                 player::ride,
                 havoc::direct,
@@ -218,6 +228,7 @@ impl Sim {
                 yaw: body.yaw,
                 aboard: aboard.copied(),
                 seat: player.seat,
+                post: player.post,
                 rod: angler.rod,
                 offer: player.offer,
                 sip: player.sip,
@@ -253,6 +264,7 @@ impl Sim {
             radio: self.world.resource::<Radio>().0,
             creature: self.world.get_resource::<Creature>().cloned(),
             havoc: self.world.resource::<Havoc>().clone(),
+            riposte: self.world.resource::<Riposte>().clone(),
         }
     }
 }

@@ -9,8 +9,8 @@ use bevy_math::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Aboard, Act, ActState, Bay, Creature, Mood, PlayerId, Rod, SeaState, SimConfig, SimEvent,
-    SimRng, Story,
+    Aboard, Act, ActState, Bay, Creature, Mood, PlayerId, Riposte, Rod, SeaState, SimConfig,
+    SimEvent, SimRng, Story,
     bay::{Footprint, LIGHTHOUSE, STREET, Solid, SolidKind, TOWN},
     boat::Boat,
     creature::{Rake, SOLES, beat_after},
@@ -259,6 +259,26 @@ impl Havoc {
             .count()
     }
 
+    /// Cracks the buildings closest to a blast, which fall away from it.
+    pub(crate) fn shake(
+        &mut self,
+        bay: &Bay,
+        from: Vec2,
+        count: usize,
+        tick: u64,
+    ) -> Vec<SimEvent> {
+        // Their way is known: no chance is needed.
+        let mut unused = SimRng::new(0);
+        (0..count)
+            .filter_map(|_| {
+                let (index, _) = closest(self, bay, from)?;
+                let solid = bay.solids.get(usize::from(self.buildings[index].solid))?;
+                let beyond = solid.center * 2.0 - from;
+                self.crack(index, bay, Some(beyond), &mut unused, tick)
+            })
+            .collect()
+    }
+
     /// Cracks a building; its top will fall towards `near`, or anywhere.
     fn crack(
         &mut self,
@@ -296,6 +316,8 @@ struct Target {
     velocity: Vec2,
     afloat: bool,
     spared: bool,
+    /// Serves a winch.
+    busy: bool,
 }
 
 fn targets(players: &Query<(&Player, &Body, Option<&Aboard>)>, tick: u64) -> Vec<Target> {
@@ -307,6 +329,7 @@ fn targets(players: &Query<(&Player, &Body, Option<&Aboard>)>, tick: u64) -> Vec
             velocity: Vec2::new(body.velocity.x, body.velocity.z),
             afloat: aboard.is_some(),
             spared: player.downed.is_some() || tick < player.safe_until,
+            busy: player.post.is_some(),
         })
         .collect();
     targets.sort_by_key(|target| target.id);
@@ -337,6 +360,7 @@ pub(crate) fn direct(
     story: Res<Story>,
     config: Res<SimConfig>,
     bay: Res<Bay>,
+    riposte: Res<Riposte>,
     creature: Option<ResMut<Creature>>,
     mut havoc: ResMut<Havoc>,
     mut random: ResMut<SimRng>,
@@ -344,7 +368,8 @@ pub(crate) fn direct(
     players: Query<(&Player, &Body, Option<&Aboard>)>,
 ) {
     let Some(mut creature) = creature else { return };
-    if act.act < Act::Devastation {
+    // At the end, it has better to do: see `riposte.rs`.
+    if !fights(act.act) {
         return;
     }
     let rules = &config.havoc;
@@ -394,8 +419,7 @@ pub(crate) fn direct(
         }
     }
 
-    // Once someone is at the lighthouse, it has better to do.
-    if act.act != Act::Devastation || tick < havoc.next_attack {
+    if tick < havoc.next_attack {
         return;
     }
     let count = havoc.attacks;
@@ -411,10 +435,17 @@ pub(crate) fn direct(
         // The crossing is shorter: less time to breathe.
         rest *= 0.6;
     }
+    let riposting = act.act == Act::Counterattack;
+    if riposting {
+        // There is something else to do meanwhile.
+        rest *= config.riposte.patience;
+    }
+    let hooked = riposte.is_hooked();
     let mut pause = |seconds: f32| havoc.next_attack = tick + ticks(seconds + rest);
     let distance = creature.position.distance(target.at);
 
-    if count % 7 == 2 {
+    // Held, it can only burn.
+    if count % 7 == 2 && !hooked {
         pause(config.creature.cry_seconds);
         events.0.push(creature.cry(&config.creature, tick));
         return;
@@ -425,7 +456,7 @@ pub(crate) fn direct(
     } else {
         count % 3 == 1
     };
-    if strikes && distance < THROWN {
+    if strikes && distance < THROWN && !hooked {
         pause(rules.strike_seconds + 2.0);
         creature.strike(&bay, rules, target.at, tick);
         let lead = target.velocity * (rules.chunk_seconds * 0.8);
@@ -459,6 +490,13 @@ pub(crate) fn direct(
         );
         return;
     }
+    if target.busy {
+        // From it to the winch: one has to step aside, and to come back.
+        let along = (target.at - creature.position).normalize_or(Vec2::Y);
+        let along = along * (rules.rake_length * 0.5);
+        light(creature, target.at - along, target.at + along, 0.0, count);
+        return;
+    }
     // Across the way, where one will be; later, two or three lines in a row.
     let lines = 1 + (peak * 2.5) as u32;
     for line in 0..lines.min(3) {
@@ -487,7 +525,7 @@ pub(crate) fn crumble(
     mut events: ResMut<Events>,
     players: Query<(&Player, &Body, Option<&Aboard>)>,
 ) {
-    let Some(creature) = creature else { return };
+    let creature = creature.as_deref();
     let rules = &config.havoc;
     let tick = tick.0;
     let havoc = &mut *havoc;
@@ -499,7 +537,7 @@ pub(crate) fn crumble(
     };
 
     // What light goes through.
-    for rake in &creature.rakes {
+    for rake in creature.map_or(&[][..], |creature| &creature.rakes) {
         if tick == rake.start_tick {
             events.0.push(SimEvent::Raked {
                 from: rake.from,
@@ -521,7 +559,7 @@ pub(crate) fn crumble(
     }
 
     // What a blow shakes and throws.
-    if let Some(at) = creature.struck_at(tick) {
+    if let Some(at) = creature.and_then(|creature| creature.struck_at(tick)) {
         let flat = Vec2::new(at.x, at.z);
         for _ in 0..2 {
             let aim = havoc.aim.unwrap_or(flat);
@@ -652,20 +690,27 @@ fn danger(
 }
 
 /// Whether a place can be given as safe: nothing is about to happen there.
-fn threatened(at: Vec2, bay: &Bay, havoc: &Havoc, creature: &Creature) -> bool {
+fn threatened(at: Vec2, bay: &Bay, havoc: &Havoc, creature: Option<&Creature>) -> bool {
     let walls = havoc.buildings.iter().any(|building| {
         matches!(building.phase, Phase::Cracked | Phase::Falling)
             && (bay.solids.get(usize::from(building.solid)))
                 .is_some_and(|solid| building.zone(solid).contains(at, 4.0))
     });
-    let light = creature.rakes.iter().any(|rake| {
+    let rakes = creature.map_or(&[][..], |creature| &creature.rakes);
+    let light = rakes.iter().any(|rake| {
         let d = rake.to - rake.from;
         let t = ((at - rake.from).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
         at.distance(rake.from + d * t) < 7.0
     });
     let stones = (havoc.chunks.iter()).any(|chunk| flat(chunk.to).distance(at) < 8.0);
-    let feet = (creature.feet.iter()).any(|foot| flat(foot.to).distance(at) < 32.0);
+    let feet = (creature.iter().flat_map(|creature| &creature.feet))
+        .any(|foot| flat(foot.to).distance(at) < 32.0);
     walls || light || stones || feet
+}
+
+/// Acts during which it hurts.
+fn fights(act: Act) -> bool {
+    matches!(act, Act::Devastation | Act::Counterattack)
 }
 
 fn flat(at: Vec3) -> Vec2 {
@@ -686,16 +731,16 @@ pub(crate) fn harm(
     mut boats: Query<&mut Boat>,
     mut players: Query<(Entity, &mut Player, &mut Body, &mut Angler, Option<&Aboard>)>,
 ) {
-    let Some(creature) = creature else { return };
+    let creature = creature.as_deref();
     let rules = &config.havoc;
     let tick = tick.0;
     let frame = sea.frame(&config.sea, tick as f64);
     let wild = !sea.shocks.is_empty();
     let mut respite = false;
     let danger = |at: Vec2, margin: f32| {
-        danger(at, margin, tick, rules, &bay, &havoc, &creature)
-            // At the lighthouse, nothing aims at anyone any more.
-            .filter(|_| act.act == Act::Devastation)
+        creature
+            .filter(|_| fights(act.act))
+            .and_then(|creature| danger(at, margin, tick, rules, &bay, &havoc, creature))
     };
 
     // A boat and those aboard share the same fate.
@@ -709,7 +754,7 @@ pub(crate) fn harm(
             if tick >= since + ticks(rules.down_seconds) {
                 let at = boat.refuge.unwrap_or(boat.flat());
                 // Bow to what raises the waves.
-                let d = creature.position - at;
+                let d = creature.map_or(Vec2::NEG_Y, |creature| creature.position - at);
                 boat.right(at, bevy_math::ops::atan2(-d.x, -d.y), sea.level);
                 boat.lost_tick = None;
                 boat.safe_until = tick + ticks(rules.grace_seconds);
@@ -730,7 +775,7 @@ pub(crate) fn harm(
         }
         let calm = frame.surge(boat.flat()).length() < 0.05;
         let far = (boat.refuge).is_none_or(|at| at.distance(boat.flat()) > rules.refuge_every);
-        if upright && calm && far && !threatened(boat.flat(), &bay, &havoc, &creature) {
+        if upright && calm && far && !threatened(boat.flat(), &bay, &havoc, creature) {
             boat.refuge = Some(boat.flat());
         }
     }
@@ -770,7 +815,7 @@ pub(crate) fn harm(
             (lost.iter())
                 .find(|(boat, _)| *boat == aboard.boat)
                 .map(|(_, cause)| *cause)
-        } else if tick < player.safe_until || act.act != Act::Devastation {
+        } else if tick < player.safe_until || !fights(act.act) {
             None
         } else if wild && !player.holds() && frame.height(at) - body.position.y > DROWN {
             Some(Cause::Swept)
@@ -780,6 +825,7 @@ pub(crate) fn harm(
         if let Some(cause) = cause {
             player.downed = Some((tick, cause));
             player.seat = None;
+            player.post = None;
             player.offer = None;
             angler.rod = Rod::Idle;
             body.velocity = Vec3::ZERO;
@@ -796,13 +842,15 @@ pub(crate) fn harm(
             let far = (player.refuge)
                 .is_none_or(|(place, _)| flat(place).distance(at) > rules.refuge_every);
             let dry = body.position.y > 1.0 && body.velocity.y == 0.0;
-            if far && (dry && !threatened(at, &bay, &havoc, &creature) || player.refuge.is_none()) {
+            if far && (dry && !threatened(at, &bay, &havoc, creature) || player.refuge.is_none()) {
                 player.refuge = Some((body.position, body.yaw));
             }
         }
     }
     if arrived && act.act == Act::Devastation {
         events.0.push(act.begin(Act::Counterattack, tick));
+        // The one it did not look at has reached the light. A moment to breathe.
+        havoc.next_attack = tick + ticks(config.riposte.truce_seconds);
     }
     // It looks elsewhere for a while: nobody falls twice in a row without a chance.
     if respite && havoc.next_attack > 0 {

@@ -9,6 +9,7 @@ mod danger;
 mod effects;
 mod havoc;
 mod radio;
+mod riposte;
 mod sound;
 mod theme;
 
@@ -19,7 +20,7 @@ use sound::Stereo;
 /// A file name, its Vorbis quality, and how to make it.
 type Piece = (&'static str, f32, fn() -> Stereo);
 
-const PIECES: [Piece; 58] = [
+const PIECES: [Piece; 66] = [
     ("calm_guitar", 3.0, calm::guitar),
     ("calm_piano", 3.0, calm::piano),
     ("calm_warmth", 2.0, calm::warmth),
@@ -70,6 +71,14 @@ const PIECES: [Piece; 58] = [
     ("rock_splash", 2.0, havoc::great_splash),
     ("glass", 2.0, havoc::glass),
     ("down", 2.0, havoc::down),
+    ("harpoon", 2.0, riposte::harpoon),
+    ("harpoon_bite", 2.0, riposte::bite),
+    ("winch", 2.0, riposte::winch),
+    ("cable_pull", 2.0, riposte::pull),
+    ("cable_snap", 2.0, riposte::snap),
+    ("cable_lock", 2.0, riposte::lock),
+    ("tank_blast", 3.0, riposte::tank),
+    ("great_blast", 4.0, riposte::great_blast),
     ("flock", 1.0, effects::flock),
     ("step_wood_1", 1.0, || effects::step(true, 1)),
     ("step_wood_2", 1.0, || effects::step(true, 2)),

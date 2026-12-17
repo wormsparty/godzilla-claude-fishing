@@ -6,6 +6,7 @@ use sim::{Bay, Buttons, Phase, PlayerCommand, Sim, SimConfig, Snapshot, TICK_RAT
 use super::flat;
 
 /// Steps between two places, on foot from the pier to the lighthouse.
+#[allow(dead_code)]
 pub const ON_FOOT: [Vec2; 14] = [
     Vec2::new(-112.0, 115.0),
     Vec2::new(-68.0, 136.0),
@@ -30,6 +31,7 @@ pub const BY_BOAT: [Vec2; 4] = [
 ];
 
 /// Through the streets rather than along the quay.
+#[allow(dead_code)]
 pub const THROUGH_TOWN: [Vec2; 17] = [
     Vec2::new(-112.0, 115.0),
     Vec2::new(-68.0, 136.0),
@@ -200,8 +202,8 @@ fn threat(bay: &Bay, now: &Snapshot, config: &SimConfig, at: Vec2, velocity: Vec
     let seconds = |tick: u64| (tick as f32 - now.tick as f32) / TICK_RATE as f32;
     let mut cost = 0.0;
     let place = |t: f32| at + velocity * t.clamp(0.0, 3.0);
-    let creature = now.creature.as_ref().unwrap();
-    for rake in &creature.rakes {
+    let rakes = now.creature.as_ref().map(|creature| &creature.rakes);
+    for rake in rakes.into_iter().flatten() {
         let (a, b) = (seconds(rake.start_tick), seconds(rake.end_tick));
         for i in 0..=12 {
             let t = i as f32 / 12.0;

@@ -111,6 +111,13 @@ fn posture(player: &PlayerState, since_cast: f32) -> (Vec3, Vec3) {
     } else {
         Vec3::new(0.17, 1.04, -0.36)
     };
+    if player.post.is_some() {
+        // Against the foot of the winch.
+        return (
+            Vec3::new(-0.62, 0.16, -0.72),
+            Vec3::new(0.10, 1.0, -0.16).normalize(),
+        );
+    }
     match player.rod {
         // Laid on the benches of the boat.
         Rod::Idle if at_tiller => (Vec3::new(-0.5, 0.39, -0.1), Vec3::NEG_Z),

@@ -2,7 +2,7 @@
 
 use bevy::{mesh::MeshTag, prelude::*};
 use render_ink::{InkMaterial, InkStrokes};
-use sim::{Buttons, Lure, Mood, PlayerState, Rod, SimEvent};
+use sim::{Buttons, Cable, Lure, Mood, PlayerState, Rod, SimEvent};
 use std::f32::consts::{PI, TAU};
 
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
     rigged::{Models, Workshop},
     simulation::{Happened, View, heading},
     tackle::{Tackle, crank},
+    winch,
 };
 
 /// Outline tags of the first player; the others follow.
@@ -35,6 +36,7 @@ enum Task {
     Cup,
     Fish,
     Tiller,
+    Winch,
 }
 
 /// Figure of the player at this index of the snapshots.
@@ -330,6 +332,10 @@ fn stance(figure: &Figure, seconds: f32, seat: f32) -> Posture {
 
 /// Where one looks, in the frame of the body.
 fn interest(view: &View, player: &PlayerState, eyes: Vec3, seconds: f32) -> Option<Vec3> {
+    // What burns behind is not worth a look.
+    if view.current.story.burn_tick.is_some() {
+        return None;
+    }
     if let Some(creature) = &view.current.creature {
         let sunk = creature.sunk(view.current.tick as f64);
         let height = (112.0 - sunk).max(4.0);
@@ -396,7 +402,12 @@ pub fn animate(
 
         // Feet apart against a wave on the pier, or against what is at the end of the line.
         let flooded = boat.is_none() && sea.height(player.position.xz()) > player.position.y + 0.04;
+        let served = (player.post).map(|post| view.current.riposte.winches[usize::from(post)]);
         let (strain, side) = match player.rod {
+            _ if let Some(Cable::Hooked { tension, .. }) = served.map(|winch| winch.cable) => {
+                (0.3 + 0.8 * tension, 0.0)
+            }
+            _ if served.is_some() => (0.25, 0.0),
             Rod::Fighting(fight) => (0.35 + 0.65 * fight.tension.min(1.1), fight.lean),
             Rod::Snagged { tension, .. } => (0.5 + 0.9 * tension, 0.0),
             _ => (0.0, 0.0),
@@ -485,8 +496,13 @@ pub fn animate(
             thumb: Vec3::new(side, 0.0, -0.3),
             grip: 0.35,
         };
+        let held = |pitch: f32, side: f32| {
+            let (at, bar) = winch::handle(pitch, side);
+            (Task::Winch, reach(at, bar, lowered, side))
+        };
         let right = match (boat, rod) {
             _ if showing => (Task::Fish, carried(1.0)),
+            _ if let Some(winch) = served => held(winch.pitch, 1.0),
             (Some(boat), _) if at_tiller => {
                 let at = boat.position + boat.rotation * tiller(&boat);
                 let bar = boat.rotation * Quat::from_rotation_y(steering(&boat)) * Vec3::NEG_Z;
@@ -515,6 +531,7 @@ pub fn animate(
         let mut cup = None;
         let left = match rod {
             _ if showing => (Task::Fish, carried(-1.0)),
+            _ if let Some(winch) = served => held(winch.pitch, -1.0),
             _ if player.sip > 0.0 => {
                 let sip = (player.sip * 1.5).sin().max(0.0).sqrt();
                 let chest = Vec3::new(-0.12, 1.12, -0.30);

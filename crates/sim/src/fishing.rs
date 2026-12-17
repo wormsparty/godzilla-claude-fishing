@@ -217,7 +217,7 @@ impl Rod {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub(crate) struct Angler {
     pub rod: Rod,
-    held: Buttons,
+    pub held: Buttons,
     /// Seconds since the main button went down.
     pressed_for: f32,
     /// Seconds since the last pull on the bait.
@@ -928,6 +928,10 @@ pub(crate) fn fish(
         let change = if restless > 0.01 { -restless } else { rise };
         angler.calm = (angler.calm + change * TICK_SECONDS).clamp(0.0, 1.0);
 
+        // Both hands are on something else.
+        if player.post.is_some() {
+            continue;
+        }
         let waters = Waters {
             rules: &config.fishing,
             bay: &bay,

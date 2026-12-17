@@ -113,4 +113,22 @@
         grace_seconds: 3.0,
         refuge_every: 22.0,
     ),
+    // Last two acts. Durations in seconds, lengths in metres.
+    riposte: (
+        speed: 150.0,
+        range: 290.0,
+        reload_seconds: 2.4,
+        // Winding without a pause would take this long.
+        reel_seconds: 13.0,
+        // It pulls, then tires.
+        pull: (2.2, 3.4),
+        rest: (3.2, 5.0),
+        strain_seconds: 1.7,
+        // Before the first attack of the fifth act, then pauses compared to the fourth.
+        truce_seconds: 14.0,
+        patience: 2.1,
+        sink_seconds: 15.0,
+        after_seconds: 5.0,
+        blast_wave: 5.0,
+    ),
 )

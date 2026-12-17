@@ -25,6 +25,9 @@ const SWELL_SECONDS: f32 = 16.0;
 const LEAVE_SECONDS: f32 = 42.0;
 /// A catch is never interrupted, but the story does not wait forever, in seconds.
 const PATIENCE: f32 = 40.0;
+/// Way of the light once everything is over, and how long it takes, in seconds.
+const LAIR: (Vec2, Vec2) = (Vec2::new(44.0, -8.0), Vec2::new(-46.0, -190.0));
+const HOME_SECONDS: f32 = 70.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoryConfig {
@@ -55,6 +58,11 @@ pub struct Story {
     pub rise_tick: Option<u64>,
     /// First beat of the music of danger. Everything that follows keeps its time.
     pub drop_tick: Option<u64>,
+    /// The depot begins to burn, then takes the creature away.
+    pub burn_tick: Option<u64>,
+    pub blast_tick: Option<u64>,
+    /// Nothing is left but the sea.
+    pub over_tick: Option<u64>,
 }
 
 /// Light under the surface. Followed by the fish, and by those who look at the water.
@@ -123,6 +131,16 @@ pub fn glow(act: ActState, story: &Story, tick: f64) -> Option<Glow> {
             reach: 24.0 + 2.0 * t,
             strength: 1.0,
         }),
+        // It goes back where it came from.
+        Act::Exit => {
+            let t = seconds(story.over_tick?, tick);
+            let way = smooth(t / HOME_SECONDS);
+            Some(Glow {
+                at: LAIR.0.lerp(LAIR.1, way),
+                reach: 12.0 + 4.0 * breath,
+                strength: smooth(t / 6.0) * (0.35 + 0.65 * breath),
+            })
+        }
         _ => None,
     }
 }

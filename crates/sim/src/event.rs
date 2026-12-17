@@ -79,6 +79,24 @@ pub enum SimEvent {
         afloat: bool,
     },
     Downed(PlayerId, Cause),
+    /// Someone takes the handles of a harpoon winch.
+    Manned(PlayerId, u8),
+    /// A harpoon leaves this winch, bites, or falls.
+    Fired(u8),
+    Harpooned(u8),
+    HarpoonLost(Vec3),
+    /// The creature pulls on the cable of this winch.
+    Pulled(u8),
+    CableBroke(u8),
+    /// The cable is in: it holds.
+    Anchored(u8),
+    /// A tank of the depot explodes, then everything.
+    Burst {
+        at: Vec3,
+        great: bool,
+    },
+    /// The sea is closed again.
+    Ended,
     /// Back at the last safe place, looking that way.
     Recovered(PlayerId, f32),
 }

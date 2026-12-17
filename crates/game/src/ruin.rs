@@ -91,7 +91,7 @@ struct Puff {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Smoke {
+pub enum Smoke {
     Dust,
     Dark,
     Fire,
@@ -224,13 +224,13 @@ fn smooth(t: f32) -> f32 {
 
 impl Wreck {
     /// Puffs of the same cloud merge into one outline.
-    fn cloud(&mut self) -> u32 {
+    pub fn cloud(&mut self) -> u32 {
         self.clouds += 1;
         CLOUDS + self.clouds % 4000
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn puff(
+    pub fn puff(
         &mut self,
         commands: &mut Commands,
         paints: &Paints,

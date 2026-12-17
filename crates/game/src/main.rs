@@ -3,6 +3,7 @@
 mod angler;
 mod audio;
 mod birds;
+mod blast;
 mod board;
 mod boat;
 mod camera;
@@ -24,6 +25,7 @@ mod simulation;
 mod tackle;
 mod ui;
 mod water;
+mod winch;
 
 use bevy::{
     gltf::GltfPlugin,
@@ -113,6 +115,7 @@ fn main() -> AppExit {
             camera::CameraPlugin,
             creature::CreaturePlugin,
             ruin::RuinPlugin,
+            (winch::WinchPlugin, blast::BlastPlugin),
             board::BoardPlugin,
             ui::UiPlugin,
         ));

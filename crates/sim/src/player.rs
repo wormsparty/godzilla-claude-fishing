@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
 use crate::{
-    Act, ActState, Bay, BoatId, Buttons, Cause, PlayerCommand, PlayerId, Rod, SeaState, SimConfig,
-    SimEvent, TICK_SECONDS,
+    Act, ActState, Bay, BoatId, Buttons, Cause, PlayerCommand, PlayerId, Riposte, Rod, SeaState,
+    SimConfig, SimEvent, TICK_SECONDS,
     bay::{WADING, around},
     boat::{Boat, SEATS},
     fishing::Angler,
@@ -29,6 +29,8 @@ const CURRENT: f32 = 24.0;
 const HOLD: f32 = 0.3;
 /// From how far one can sit, pour coffee or tune the radio, in metres.
 const ARM: f32 = 1.9;
+/// The same for a winch, from any side.
+const GRASP: f32 = 2.6;
 /// Largest angle between the look and the thing to use, in radians.
 const GLANCE: f32 = 1.1;
 /// Seconds a cup of coffee lasts.
@@ -46,6 +48,8 @@ pub(crate) struct Player {
     pub held: Buttons,
     /// Place on the bench of the pier.
     pub seat: Option<u8>,
+    /// Harpoon winch one serves.
+    pub post: Option<u8>,
     /// Seconds before the cup is put down.
     pub sip: f32,
     /// What the interaction button would do.
@@ -80,6 +84,9 @@ pub enum Offer {
     Stand,
     Radio,
     Coffee,
+    /// Serve a harpoon winch, or leave it.
+    Winch(u8),
+    Leave,
 }
 
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -119,10 +126,20 @@ fn offer(
     body: &Body,
     aboard: Option<&Aboard>,
     look: f32,
+    winch: Option<u8>,
 ) -> Option<(Offer, Vec3)> {
+    if player.post.is_some() {
+        return Some((Offer::Leave, body.position));
+    }
     if let Some(aboard) = aboard {
         let boat = boats.iter().find(|boat| boat.id == aboard.boat)?;
         return landing(bay, boat, look, reach, level).map(|at| (Offer::Land, at));
+    }
+    if let Some(index) = winch {
+        let (at, _) = bay.winches[usize::from(index)];
+        if at.distance(body.position) < GRASP {
+            return Some((Offer::Winch(index), at));
+        }
     }
     let comforts = &bay.comforts;
     let mut things = vec![
@@ -178,6 +195,8 @@ pub(crate) fn interact(
     config: Res<SimConfig>,
     bay: Res<Bay>,
     sea: Res<SeaState>,
+    act: Res<ActState>,
+    riposte: Res<Riposte>,
     mut radio: ResMut<Radio>,
     mut events: ResMut<Events>,
     boats: Query<&Boat>,
@@ -207,6 +226,7 @@ pub(crate) fn interact(
             command.buttons.contains(Buttons::INTERACT) && !player.held.contains(Buttons::INTERACT);
         player.held = command.buttons;
 
+        let was_still = player.still > 0.05;
         player.still = if command.movement.length_squared() > 0.01 {
             0.0
         } else {
@@ -224,9 +244,17 @@ pub(crate) fn interact(
             stand_up(&bay, &mut player, &mut body, &mut taken);
             events.0.push(SimEvent::Stood(id));
         }
+        // Whoever arrives running does not leave at once.
+        if player.post.is_some() && was_still && player.still == 0.0 {
+            player.post = None;
+        }
         if !pressed && !tick.0.is_multiple_of(OFFER_EVERY) {
             continue;
         }
+        // One at a time, and only once there is something to hold.
+        let winch = (riposte.next().filter(|_| act.act == Act::Counterattack))
+            .filter(|index| riposte.winches[*index].gunner.is_none())
+            .map(|index| index as u8);
         let found = offer(
             &bay,
             &boats,
@@ -237,6 +265,7 @@ pub(crate) fn interact(
             &body,
             aboard,
             command.yaw,
+            winch,
         );
         player.offer = found.map(|(offer, _)| offer);
         if !pressed {
@@ -279,6 +308,13 @@ pub(crate) fn interact(
                 stand_up(&bay, &mut player, &mut body, &mut taken);
                 events.0.push(SimEvent::Stood(id));
             }
+            Offer::Winch(index) => {
+                player.post = Some(index);
+                body.velocity = Vec3::ZERO;
+                angler.rod = Rod::Idle;
+                events.0.push(SimEvent::Manned(id, index));
+            }
+            Offer::Leave => player.post = None,
             Offer::Radio => {
                 radio.0 = (radio.0 + 1) % STATIONS;
                 events.0.push(SimEvent::RadioTuned(id, radio.0));
@@ -344,7 +380,7 @@ pub(crate) fn walk(
     let frame = wild.then(|| sea.frame(&config.sea, tick.0 as f64));
     let config = &config.player;
     for (player, angler, mut body) in &mut players {
-        if player.downed.is_some() {
+        if player.downed.is_some() || player.post.is_some() {
             continue;
         }
         let command = commands.0.get(&player.id).copied().unwrap_or_default();

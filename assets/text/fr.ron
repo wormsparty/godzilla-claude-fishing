@@ -10,6 +10,8 @@
         stand: "Se lever",
         radio: "Régler la radio",
         coffee: "Se servir un café",
+        winch: "Prendre le treuil-harpon",
+        leave: "Lâcher le treuil",
     ),
     hints: (
         cast: "Maintenir, viser les poissons, relâcher",
@@ -26,6 +28,18 @@
         lighthouse: "Gagner le phare, par la ville ou en barque",
         hold: "Une vague arrive : s’arrêter et s’accrocher",
         face: "Prendre la vague de face, avec de la vitesse",
+        winches: (
+            "Harponner la bête : le treuil est au pied du phare",
+            "Un câble tient. Deuxième treuil : sur la digue, près de la terre",
+            "Deux câbles tiennent. Dernier treuil : sur le quai, près des cuves",
+        ),
+        harpoon: "Viser le corps, puis tirer",
+        far: "Trop loin : attendre qu’elle approche",
+        wind: "Maintenir pour enrouler le câble",
+        give: "Elle tire : relâcher, laisser filer",
+        cable: "Relâcher ! Le câble va céder",
+        back: "Le câble glisse : reprendre le treuil",
+        away: "S’éloigner des cuves, par la digue",
     ),
     lost: (
         broke: "La ligne a cassé : relâcher quand elle force.",
@@ -36,7 +50,15 @@
         crushed: "Écrasé : s’éloigner des ombres au sol et des murs fissurés.",
         swept: "Emporté : s’arrêter et s’accrocher quand la vague passe.",
         capsized: "Chaviré : prendre la vague de face, avec de la vitesse.",
+        cable: "Le câble a cédé : relâcher quand elle tire.",
     ),
+    // End of the game: one line after the other.
+    title: "Ligne de fond",
+    credits: [
+        "Monstre, ville, musique et sons générés par le code du jeu",
+        "Moteur : Bevy — Police : Cantarell",
+        "Merci d’avoir joué",
+    ],
     paused: "Pause",
     resume: "Cliquer pour reprendre",
     notebook: "Carnet",

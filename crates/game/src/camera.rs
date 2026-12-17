@@ -22,6 +22,15 @@ const DISTANCE_SHOWING: f32 = 2.5;
 /// Vertical field of view, in degrees, and when the eyes are on the float.
 const FIELD: f32 = 50.0;
 const FIELD_FLOAT: f32 = 34.0;
+/// Behind a harpoon winch: distance, height added, shift aside, field.
+const POST: (f32, f32, f32, f32) = (3.1, 0.55, 1.15, 46.0);
+/// Last shot: in front of the one who leaves, low; then it rises and moves away.
+/// Distance, height, shift aside, at the beginning and at the end.
+const LEAVING: [Vec3; 2] = [Vec3::new(0.95, 0.62, 2.7), Vec3::new(9.0, 19.0, 58.0)];
+/// When it begins to rise, and for how long, in seconds.
+const RISE: (f32, f32) = (8.5, 17.0);
+/// What burns, seen from there.
+const FIRE: Vec3 = Vec3::new(112.0, 34.0, 90.0);
 /// Kept between the camera and walls, ground or water.
 const MARGIN: f32 = 0.3;
 
@@ -118,8 +127,21 @@ fn place(
         return;
     }
     let aboard = player.aboard.is_some();
+    if let Some(burn) = view.current.story.burn_tick {
+        let now = view.current.tick as f64 + f64::from(fraction) - 1.0;
+        let t = (now - burn as f64).max(0.0) as f32 * sim::TICK_SECONDS;
+        let (shot, field) = leaving(&player, aboard, t, &view, fraction, &obstacles.0);
+        let shaken = shiver(tremor.level * 0.6, time.elapsed_secs());
+        *transform = shot.with_rotation(shot.rotation * shaken);
+        if let Projection::Perspective(perspective) = &mut *projection {
+            perspective.fov = field.to_radians();
+        }
+        return;
+    }
+    let serving = player.post.is_some();
     let showing = matches!(player.rod, Rod::Showing { .. });
     let wanted = match (showing, aboard) {
+        _ if serving => POST.0,
         (true, _) => DISTANCE_SHOWING,
         (_, true) => DISTANCE_ABOARD,
         _ => DISTANCE,
@@ -148,11 +170,19 @@ fn place(
     let rotation = Quat::from_euler(
         EulerRot::YXZ,
         local.command.yaw,
-        local.command.pitch - if aboard { 0.14 } else { 0.08 },
+        local.command.pitch
+            - match (serving, aboard) {
+                // What is in the middle of the image is what one aims at.
+                (true, _) => 0.0,
+                (_, true) => 0.14,
+                _ => 0.08,
+            },
         0.0,
     );
-    let center = player.position.with_y(smooth.height) + Vec3::Y * (EYE_HEIGHT + 0.8 * smooth.aim);
+    let above = 0.8 * smooth.aim + if serving { POST.1 } else { 0.0 };
+    let center = player.position.with_y(smooth.height) + Vec3::Y * (EYE_HEIGHT + above);
     let aside = match (showing, aboard) {
+        _ if serving => POST.2,
         (true, _) => 0.3,
         (_, true) => 0.0,
         _ => 0.5,
@@ -174,13 +204,7 @@ fn place(
     // The ground trembles under a step of the creature; aboard, the water softens it.
     let t = time.elapsed_secs();
     let shake = tremor.level * if aboard { 0.4 } else { 1.0 };
-    let shaken = Quat::from_euler(
-        EulerRot::YXZ,
-        shake * 0.5 * (t * 41.0).sin(),
-        shake * (t * 53.0).sin(),
-        shake * 0.4 * (t * 37.0).sin(),
-    );
-    *transform = Transform::from_translation(eye).with_rotation(rotation * shaken);
+    *transform = Transform::from_translation(eye).with_rotation(rotation * shiver(shake, t));
 
     // Looking at the float brings it closer, as attention does.
     let attention = player.rod.float().map_or(0.0, |at| {
@@ -188,11 +212,59 @@ fn place(
         ((towards.dot(rotation * Vec3::NEG_Z) - 0.90) / 0.07).clamp(0.0, 1.0)
     });
     let attention = if showing { 1.0 } else { attention };
-    let field = FIELD + (FIELD_FLOAT - FIELD) * attention;
+    let field = if serving {
+        POST.3
+    } else {
+        FIELD + (FIELD_FLOAT - FIELD) * attention
+    };
     smooth.field += (field - smooth.field) * (1.6 * dt).min(1.0);
     if let Projection::Perspective(perspective) = &mut *projection {
         perspective.fov = smooth.field.to_radians();
     }
+}
+
+fn shiver(strength: f32, t: f32) -> Quat {
+    Quat::from_euler(
+        EulerRot::YXZ,
+        strength * 0.5 * (t * 41.0).sin(),
+        strength * (t * 53.0).sin(),
+        strength * 0.4 * (t * 37.0).sin(),
+    )
+}
+
+/// Last shot of the game: someone walks towards us, everything burns behind them. The game goes on
+/// as before under it: only the eye is elsewhere.
+fn leaving(
+    player: &sim::PlayerState,
+    aboard: bool,
+    t: f32,
+    view: &View,
+    fraction: f32,
+    bay: &sim::Bay,
+) -> (Transform, f32) {
+    let away = (player.position - FIRE)
+        .with_y(0.0)
+        .normalize_or(Vec3::NEG_Z);
+    let aside = Vec3::Y.cross(away);
+    let rise = ((t - RISE.0) / RISE.1).clamp(0.0, 1.0);
+    let rise = rise * rise * (3.0 - 2.0 * rise);
+    let offset = LEAVING[0].lerp(LEAVING[1], rise);
+    let near = if aboard { 2.4 } else { 1.0 };
+    let offset = offset * Vec3::new(near, 1.0, near).lerp(Vec3::ONE, rise);
+    let from = player.position + Vec3::Y * 1.3;
+    let path = aside * offset.x + away * (offset.z + 0.12 * t * (1.0 - rise));
+    let mut eye = from + path * free_share(bay, from, path);
+    eye.y = player.position.y + offset.y;
+    let floor = bay
+        .terrain(eye.xz())
+        .max(view.sea(fraction).height(eye.xz()));
+    eye.y = eye.y.max(floor + 0.45);
+    // Over the shoulder first, then down to the one who is left alone in the bay.
+    let fire = eye + (FIRE - eye).normalize() * 40.0;
+    let alone = player.position - away * 34.0 + Vec3::Y * 2.0;
+    let target = fire.lerp(alone, rise);
+    let shot = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+    (shot, 46.0 - 4.0 * rise)
 }
 
 /// How much of `path` can be travelled before hitting a wall, 0 to 1.

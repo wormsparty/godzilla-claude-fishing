@@ -81,6 +81,15 @@ pub struct Rig {
     drawing: Option<u64>,
 }
 
+impl Rig {
+    /// Bone of the trunk, where cables hold, and its joint in the bind pose.
+    pub fn chest(&self) -> Option<(Entity, Vec3)> {
+        (self.bones.iter())
+            .find(|bone| matches!(bone.role, Role::Chest))
+            .map(|bone| (bone.entity, bone.bind))
+    }
+}
+
 #[derive(Component)]
 pub struct Foam {
     /// Place, age, size.
@@ -94,6 +103,10 @@ pub struct Foam {
 #[derive(Component)]
 pub struct Beams;
 
+/// Once these have run, every bone is in place.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CreatureSystems;
+
 pub struct CreaturePlugin;
 
 impl Plugin for CreaturePlugin {
@@ -103,6 +116,7 @@ impl Plugin for CreaturePlugin {
                 Update,
                 (assemble, pose, shoot, foam, blow_mist)
                     .chain()
+                    .in_set(CreatureSystems)
                     .after(SceneSystems)
                     .run_if(in_state(GameState::Playing)),
             )
@@ -348,6 +362,20 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
     lean.y += 7.0 * rear;
     lean.z += 8.0 * rear;
     let swing = (soles[0].z - soles[1].z) * 0.0035;
+    // Against the cables: it throws its whole weight from one side to the other.
+    let fight = creature.struggle;
+    let pull = Vec2::new(wave(3.7, 0.0), wave(2.3, 1.1)) * fight;
+    lean.x += 5.0 * pull.x;
+    lean.z += 4.0 * pull.y;
+    // Struck down: thrown back, then it folds.
+    let fallen = if creature.mood == Mood::Sinking {
+        smooth((since / 0.7).min(1.0))
+    } else {
+        0.0
+    };
+    let fold = fallen * smooth(((since - 1.2) / 4.0).clamp(0.0, 1.0));
+    lean.z += 11.0 * fallen - 5.0 * fold;
+    lean.y -= 13.0 * fold;
 
     let mut placed: Vec<(Quat, Vec3)> = vec![(Quat::IDENTITY, Vec3::ZERO); rig.bones.len()];
     for (index, bone) in rig.bones.iter().enumerate() {
@@ -356,13 +384,19 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
             (turn, from + turn * (bone.bind - rig.bones[parent].bind))
         });
         placed[index] = match bone.role {
-            Role::Root => (Quat::from_rotation_z(-0.03 * shift), at + lean),
+            Role::Root => (
+                Quat::from_rotation_z(-0.03 * shift + 0.05 * pull.x - 0.12 * fold),
+                at + lean,
+            ),
             Role::Chest => {
                 let pitch = 0.015 * breath - 0.05 * inhale + 0.05 * cry - 0.12 * bow
                     + 0.03 * load
-                    + 0.14 * rear;
+                    + 0.14 * rear
+                    + 0.06 * pull.y
+                    + 0.20 * fallen
+                    - 0.22 * fold;
                 (
-                    parent * Quat::from_euler(EulerRot::YXZ, swing, pitch, 0.0),
+                    parent * Quat::from_euler(EulerRot::YXZ, swing + 0.10 * pull.x, pitch, 0.0),
                     at,
                 )
             }
@@ -370,7 +404,8 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
                 let yaw = 0.16 * wave(23.0, 0.0) + 0.05 * wave(9.7, 1.0) - swing;
                 let pitch =
                     0.04 * wave(8.0, -0.8) - 0.16 * inhale + 0.10 * cry - 0.28 * bow + 0.07 * load;
-                let yaw = yaw * (1.0 - cry) * (1.0 - bow) * (1.0 - 0.8 * load);
+                let yaw = yaw * (1.0 - cry) * (1.0 - bow) * (1.0 - 0.8 * load) - 0.26 * pull.x;
+                let pitch = pitch + 0.10 * pull.y + 0.22 * fallen - 0.4 * fold;
                 (
                     parent * Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0),
                     at,
@@ -379,7 +414,7 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
             Role::Head => {
                 let pitch =
                     0.05 * wave(8.0, -1.4) - 0.2 * inhale + 0.06 * cry - 0.3 * bow - 0.05 * load;
-                let shake = cry * 0.035 * wave(0.43, 0.0);
+                let shake = cry * 0.035 * wave(0.43, 0.0) + 0.14 * fight * wave(1.9, 0.6);
                 let roll = 0.05 * wave(17.0, 2.0) + shake;
                 (
                     parent * Quat::from_euler(EulerRot::YXZ, shake, pitch, roll),
@@ -387,7 +422,11 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
                 )
             }
             Role::Jaw(side) => {
-                let open = 0.07 + 0.04 * breath.max(0.0) + 0.5 * cry;
+                let effort = fight * (0.5 + 0.5 * wave(2.3, 0.0));
+                let open = 0.07
+                    + 0.04 * breath.max(0.0)
+                    + 0.5 * cry.max(fallen * (1.0 - 0.7 * fold))
+                    + 0.22 * effort;
                 (parent * Quat::from_rotation_y(-side * open), at)
             }
             Role::Horn(n) => {
@@ -455,6 +494,7 @@ fn pose(
     mut joints: Query<&mut Transform>,
     mut materials: ResMut<Assets<InkMaterial>>,
 ) {
+    // Gone: it stays as it was, under the sea.
     let (Some(creature), Ok(mut rig)) = (&view.current.creature, rigs.single_mut()) else {
         return;
     };
@@ -480,6 +520,8 @@ fn pose(
     let shine = match creature.mood {
         Mood::Crying => 0.5 + 0.5 * cry(since),
         Mood::Rising => 0.9,
+        // The light leaves it.
+        Mood::Sinking => (1.0 - since / 9.0).max(0.0),
         Mood::Lancing => calm + (1.0 - calm) * load(creature, tick as f64),
         _ => calm,
     };
@@ -669,12 +711,13 @@ fn foam(
             _ => {}
         }
     }
-    let rising = (view.current.creature.as_ref()).filter(|creature| creature.mood == Mood::Rising);
+    let rising = (view.current.creature.as_ref())
+        .filter(|creature| matches!(creature.mood, Mood::Rising | Mood::Sinking));
     if let Some(creature) = rising {
         let sunk = creature.sunk(view.current.tick as f64);
         foam.until_burst -= time.delta_secs();
         // The horns only part the water; the shoulders tear it.
-        if foam.until_burst <= 0.0 && sunk < 120.0 {
+        if foam.until_burst <= 0.0 && sunk > 0.0 && sunk < 120.0 {
             foam.until_burst = foam.random.range(0.45, 0.8);
             let out = Vec2::from_angle(foam.random.range(0.0, TAU));
             let reach = foam
@@ -814,6 +857,12 @@ fn tremble(
             SimEvent::CriedOut(at) => (*at, 0.008),
             SimEvent::Unleashed => (crate::scene::WAVE_ORIGIN, 0.012),
             SimEvent::Struck(at) => (*at, 0.026),
+            SimEvent::Burst { at, great } => (*at, if *great { 0.06 } else { 0.022 }),
+            // Through the floor one stands on.
+            SimEvent::Fired(index) => {
+                let at = obstacles.0.winches[usize::from(*index) % obstacles.0.winches.len()].0;
+                (at, close(at.xz(), ear, 0.010, 12.0))
+            }
             SimEvent::Raked { from, to } => {
                 let at = from.lerp(*to, 0.5);
                 // Only felt from close.
@@ -853,7 +902,7 @@ fn tremble(
     });
     // The ground rumbles as long as it rises.
     if let Some(creature) = &view.current.creature
-        && creature.mood == Mood::Rising
+        && matches!(creature.mood, Mood::Rising | Mood::Sinking)
     {
         let moved = 1.0 - creature.sunk(view.current.tick as f64) / 152.0;
         let distance = creature.position.distance(ear.xz());

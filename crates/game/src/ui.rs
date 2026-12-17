@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use render_ink::InkPalette;
-use sim::{Act, Catch, Cause, Lure, Offer, Rod, SimEvent, Species};
+use sim::{Act, Cable, Catch, Cause, Lure, Offer, Rod, SimEvent, Species, TICK_SECONDS};
 
 use crate::{
     GameState,
@@ -22,6 +22,13 @@ const LEARNT: u32 = 2;
 const REGRET: f32 = 4.5;
 /// Seconds the way to go is shown.
 const WAY: f32 = 12.0;
+/// Share of the image closed by ink during the last shot, at the top and at the bottom.
+/// First while it burns, then around the title.
+const BANDS: (f32, f32) = (0.30, 0.44);
+/// Title, then each line of the credits, after the end. In seconds.
+const ENDING: (f32, f32, f32) = (2.5, 4.0, 4.0);
+/// Seconds before ink closes over everything but the title.
+const CURTAIN: f32 = 21.0;
 /// A great wave is announced when it is closer than this, in seconds, and higher, in metres.
 const WAVE: (f32, f32) = (2.6, 1.2);
 
@@ -44,6 +51,8 @@ impl Plugin for UiPlugin {
                         show_gauge,
                         show_pause,
                         close_shutter,
+                        show_sight,
+                        show_end,
                         write_page,
                     ),
                     paint,
@@ -86,6 +95,7 @@ enum Regret {
     Missed,
     Spooked,
     Lost(Cause),
+    Cable,
 }
 
 /// Colour of the palette, as an index: ink, shadow, main, light.
@@ -126,6 +136,12 @@ struct GaugeBox;
 struct GaugeFill;
 #[derive(Component)]
 struct PauseBox;
+/// Where the harpoon goes.
+#[derive(Component)]
+struct Sight;
+/// Line of the end: the title, then the credits. Seconds between which it is seen.
+#[derive(Component)]
+struct Ending(f32, f32);
 /// Ink that closes over the image, from above or from below.
 #[derive(Component)]
 struct Shutter;
@@ -289,6 +305,75 @@ fn spawn(
             card.spawn((text(true, 2.6, 1), CatchLength));
             card.spawn((text(false, 2.1, 0), CatchNote));
         });
+
+    commands
+        .spawn((
+            hidden(Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            }),
+            Sight,
+        ))
+        .with_children(|center| {
+            // Ink around light: seen on the sky and on the creature.
+            for (size, edge, slot) in [
+                (4.4, 0.75, 0),
+                (4.0, 0.35, 3),
+                (0.9, 0.45, 0),
+                (0.5, 0.25, 3),
+            ] {
+                center.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        width: vh(size),
+                        height: vh(size),
+                        border: UiRect::all(vh(edge)),
+                        border_radius: BorderRadius::MAX,
+                        ..default()
+                    },
+                    Frame(slot),
+                    BorderColor::default(),
+                ));
+            }
+        });
+
+    // Light on the ink of the bands, above and below the last image.
+    let lines = std::iter::once((&config.texts.title, true, ENDING.0, f32::MAX)).chain(
+        (config.texts.credits.iter().enumerate()).map(|(i, line)| {
+            let from = ENDING.0 + ENDING.1 + ENDING.2 * i as f32;
+            (line, false, from, from + ENDING.2 - 0.5)
+        }),
+    );
+    for (line, bold, from, until) in lines {
+        let (top, bottom) = if bold {
+            (Val::ZERO, Val::Auto)
+        } else {
+            (Val::Auto, Val::ZERO)
+        };
+        commands
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(50.5 * ease(BANDS.1)),
+                    top,
+                    bottom,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                GlobalZIndex(1),
+            ))
+            .with_children(|band| {
+                let size = if bold { 11.0 } else { 3.4 };
+                let mut words = band.spawn((text(bold, size, 3), Ending(from, until)));
+                words.insert((Text::new(line), Visibility::Hidden));
+            });
+    }
 
     for (top, bottom) in [(Val::ZERO, Val::Auto), (Val::Auto, Val::ZERO)] {
         commands.spawn((
@@ -471,7 +556,8 @@ fn learn(
             SimEvent::MissedBite(id) if *id == local.id => Regret::Missed,
             SimEvent::Spooked(id) if *id == local.id => Regret::Spooked,
             SimEvent::Downed(id, cause) if *id == local.id => Regret::Lost(*cause),
-            SimEvent::ActStarted(Act::Devastation) => {
+            SimEvent::CableBroke(_) => Regret::Cable,
+            SimEvent::ActStarted(Act::Devastation | Act::Counterattack) | SimEvent::Anchored(_) => {
                 memory.way = WAY;
                 continue;
             }
@@ -551,8 +637,11 @@ fn show_offer(
         // Nobody sits down for a coffee under fire.
         .filter(|offer| {
             view.current.act.act < Act::Devastation
-                || matches!(offer, Offer::Board(_) | Offer::Land)
+                || matches!(offer, Offer::Board(_) | Offer::Land | Offer::Winch(_))
         })
+        // Walking is enough.
+        .filter(|offer| *offer != Offer::Leave)
+        .filter(|_| view.current.story.burn_tick.is_none())
         // Walking is enough to get up: no need to repeat it all along.
         .filter(|offer| player.is_some_and(|p| *offer != Offer::Stand || p.rod.is_idle()));
     for mut node in &mut boxes {
@@ -590,6 +679,7 @@ fn show_message(
         Regret::Unhooked => &texts_of.lost.unhooked,
         Regret::Missed => &texts_of.lost.missed,
         Regret::Spooked => &texts_of.lost.spooked,
+        Regret::Cable => &texts_of.lost.cable,
         Regret::Lost(Cause::Burned) => &texts_of.lost.burned,
         Regret::Lost(Cause::Crushed) => &texts_of.lost.crushed,
         Regret::Lost(Cause::Swept) => &texts_of.lost.swept,
@@ -597,7 +687,14 @@ fn show_message(
     });
     let hint = || -> Option<(Option<Action>, &String)> {
         let player = player?;
-        if view.current.act.act == Act::Devastation && player.downed.is_none() {
+        let act = view.current.act.act;
+        if act == Act::Exit {
+            return (view.current.story.burn_tick.is_none()).then_some((None, &hints.away));
+        }
+        if act >= Act::Devastation && player.downed.is_none() {
+            if let Some(post) = player.post {
+                return Some(winding(&config, &view, player, post));
+            }
             let at = player.position.xz();
             let aboard = player.aboard.is_some();
             // What stays under the feet is no danger.
@@ -613,7 +710,18 @@ fn show_message(
                 let text = if aboard { &hints.face } else { &hints.hold };
                 return Some((None, text));
             }
-            return (memory.way > 0.0).then_some((None, &hints.lighthouse));
+            if act == Act::Devastation {
+                return (memory.way > 0.0).then_some((None, &hints.lighthouse));
+            }
+            let riposte = &view.current.riposte;
+            let next = riposte.next()?;
+            if riposte.winches[next].gunner.is_some() {
+                return None;
+            }
+            if riposte.is_hooked() {
+                return Some((None, &hints.back));
+            }
+            return (memory.way > 0.0).then_some((None, &hints.winches[next]));
         }
         // Later, the world speaks for itself.
         let calm = view.current.act.act == sim::Act::Calm;
@@ -718,7 +826,73 @@ fn show_message(
     }
 }
 
-/// What happens to the body is not shown.
+/// What to do with a harpoon winch now.
+fn winding<'a>(
+    config: &'a Config,
+    view: &View,
+    player: &sim::PlayerState,
+    post: u8,
+) -> (Option<Action>, &'a String) {
+    let hints = &config.texts.hints;
+    match view.current.riposte.winches[usize::from(post)].cable {
+        Cable::Hooked {
+            pulling,
+            winding,
+            strain,
+            ..
+        } => {
+            if strain > 0.0 && winding {
+                (Some(Action::Primary), &hints.cable)
+            } else if pulling {
+                (None, &hints.give)
+            } else {
+                (Some(Action::Primary), &hints.wind)
+            }
+        }
+        _ => {
+            let near = (view.current.creature.as_ref()).is_none_or(|creature| {
+                creature.trunk().distance(player.position) < config.sim.riposte.range
+            });
+            if near {
+                (Some(Action::Primary), &hints.harpoon)
+            } else {
+                (None, &hints.far)
+            }
+        }
+    }
+}
+
+fn show_sight(local: Res<LocalPlayer>, view: Res<View>, mut sights: Query<&mut Node, With<Sight>>) {
+    let loaded = (view.current.players.get(usize::from(local.id.0)))
+        .and_then(|player| player.post)
+        .is_some_and(|post| {
+            view.current.riposte.winches[usize::from(post)].is_loaded(view.current.tick)
+        });
+    for mut node in &mut sights {
+        display(&mut node, loaded);
+    }
+}
+
+/// Title and credits, once the sea is closed again.
+fn show_end(view: Res<View>, mut lines: Query<(&Ending, &mut Visibility)>) {
+    let Some(over) = view.current.story.over_tick else {
+        return;
+    };
+    let since = (view.current.tick - over) as f32 * TICK_SECONDS;
+    for (Ending(from, until), mut visibility) in &mut lines {
+        visibility.set_if_neq(if (*from..*until).contains(&since) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
+/// What happens to the body is not shown. The last shot is framed like a film.
+fn ease(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn close_shutter(
     time: Res<Time>,
     local: Res<LocalPlayer>,
@@ -728,11 +902,18 @@ fn close_shutter(
 ) {
     let down = (view.current.players.get(usize::from(local.id.0)))
         .is_some_and(|player| player.downed.is_some());
-    let (wanted, seconds) = if down { (1.0, 0.45) } else { (0.0, 0.6) };
+    let story = &view.current.story;
+    let over = (story.over_tick).map(|over| (view.current.tick - over) as f32 * TICK_SECONDS);
+    let (wanted, seconds) = match (down, over) {
+        (true, _) => (1.0, 0.45),
+        (_, Some(since)) if since > CURTAIN => (1.0, 8.0),
+        (_, Some(_)) => (BANDS.1, 12.0),
+        _ if story.burn_tick.is_some() => (BANDS.0, 1.2),
+        _ => (0.0, 0.6),
+    };
     let step = time.delta_secs() / seconds;
     *closed += (wanted - *closed).clamp(-step, step);
-    let eased = *closed * *closed * (3.0 - 2.0 * *closed);
-    let height = Val::Percent(50.5 * eased);
+    let height = Val::Percent(50.5 * ease(*closed));
     for mut node in &mut shutters {
         if node.height != height {
             node.height = height;

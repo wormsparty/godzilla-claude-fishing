@@ -73,7 +73,10 @@ fn follow_acts(
     if shown.0.is_none() {
         // First image: whatever came before is over.
         let now = &view.current;
-        let name = palette_of(now.act.act, now.story.drop_tick.is_some());
+        let name = match now.story.over_tick {
+            Some(_) => PaletteName::Omens,
+            None => palette_of(now.act.act, now.story.drop_tick.is_some()),
+        };
         let name = options.palette.unwrap_or(name);
         if let Some(colors) = colors(&config, name) {
             palette.set(colors);
@@ -98,6 +101,8 @@ fn follow_acts(
                 (PaletteName::Danger, config.sim.story.drop_after)
             }
             SimEvent::Unleashed => (PaletteName::Danger, 1.0),
+            // The evening comes back, slowly.
+            SimEvent::Ended => (PaletteName::Omens, 9.0),
             _ => continue,
         };
         if options.palette.is_some() || options.wave.is_some() || shown.0 == Some(name) {

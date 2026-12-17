@@ -58,6 +58,11 @@ const LANCE_SECONDS: f32 = 1.5;
 const LEAN: f32 = 1.4;
 /// Longest step ahead of that place.
 const STRIDE: f32 = 25.0;
+/// Closer than this to where cables pull it, it is dragged; further, it still walks. In metres.
+const HAUL: f32 = 75.0;
+/// How fast it is dragged, in m/s, and how it slows down at the end, in 1/s.
+const DRAGGED: f32 = 3.2;
+const DRAG_EASE: f32 = 0.35;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CreatureConfig {
@@ -87,6 +92,8 @@ pub enum Mood {
     Lancing,
     /// Stops, raises a hand, and brings it down.
     Striking,
+    /// Goes back under the sea, once and for all.
+    Sinking,
 }
 
 /// Lance that comes down and burns a line.
@@ -173,6 +180,11 @@ pub struct Creature {
     pub striker: Option<u8>,
     /// Where the blow will fall.
     aim: Vec2,
+    /// Where cables hold it, and what it looks at.
+    pub leash: Option<Vec2>,
+    pub(crate) sight: Option<Vec2>,
+    /// How much it fights against them, 0 to 1.
+    pub struggle: f32,
     goal: u8,
     next_step: u64,
 }
@@ -183,7 +195,7 @@ fn turned(v: Vec2, yaw: f32) -> Vec2 {
 }
 
 /// Ticks from one beat to another, rounded once only: no drift, however long the music plays.
-fn beat_tick(drop: u64, beats: f64) -> u64 {
+pub(crate) fn beat_tick(drop: u64, beats: f64) -> u64 {
     drop + (beats * 60.0 / f64::from(BPM) * f64::from(TICK_RATE)).round() as u64
 }
 
@@ -195,7 +207,7 @@ pub(crate) fn beat_after(drop: u64, tick: u64) -> u64 {
 }
 
 /// First beat of the first bar that begins at `tick` or later.
-fn next_bar(drop: u64, tick: u64) -> u64 {
+pub(crate) fn next_bar(drop: u64, tick: u64) -> u64 {
     let bar = 4.0 * 60.0 / f64::from(BPM) * f64::from(TICK_RATE);
     let count = (tick.saturating_sub(drop) as f64 / bar).ceil();
     beat_tick(drop, count * 4.0)
@@ -215,7 +227,23 @@ impl Creature {
         let mut creature = Self::standing(bay, tick, WAY[WAY.len() - 1], PREY);
         creature.goal = WAY.len() as u8;
         creature.until_tick = u64::MAX;
+        // The sky was torn long ago.
+        creature.volley_tick = tick.max(1);
         creature
+    }
+
+    /// Put somewhere else, whole.
+    pub(crate) fn settle(&mut self, bay: &Bay, tick: u64, position: Vec2, sight: Vec2) {
+        let there = Self::standing(bay, tick, position, sight);
+        self.position = there.position;
+        self.yaw = there.yaw;
+        self.feet = there.feet;
+    }
+
+    /// What cables pull it to, once it is in the bay.
+    fn hauled(&self) -> Option<Vec2> {
+        self.leash
+            .filter(|_| usize::from(self.goal) + 1 >= WAY.len())
     }
 
     fn standing(bay: &Bay, tick: u64, position: Vec2, sight: Vec2) -> Self {
@@ -244,6 +272,9 @@ impl Creature {
             rakes: Vec::new(),
             striker: None,
             aim: Vec2::ZERO,
+            leash: None,
+            sight: None,
+            struggle: 0.0,
             goal: 0,
             spin: 0.0,
             next_step: tick,
@@ -260,11 +291,16 @@ impl Creature {
 
     /// How far it is under its place, in metres: 0 once it stands.
     pub fn sunk(&self, tick: f64) -> f32 {
-        if self.mood != Mood::Rising {
+        if !matches!(self.mood, Mood::Rising | Mood::Sinking) {
             return 0.0;
         }
         let length = (self.until_tick - self.since_tick).max(1) as f64;
         let t = ((tick - self.since_tick as f64) / length).clamp(0.0, 1.0) as f32;
+        if self.mood == Mood::Sinking {
+            // Stands for a moment, gives way, then nothing holds it any more.
+            let down = ((t - 0.10) / 0.90).max(0.0);
+            return CROUCH * (0.35 * down * down + 0.65 * down * down * (3.0 - 2.0 * down));
+        }
         // The horns first, slowly; then the mass, that never seems to end.
         let up = 0.30 * t + 0.70 * t * t * (3.0 - 2.0 * t);
         CROUCH * (1.0 - up)
@@ -375,7 +411,7 @@ impl Creature {
                 });
                 return Some(SimEvent::Lanced { horn, towards });
             }
-            Mood::Walking if self.position.distance(goal) < 6.0 => {
+            Mood::Walking if self.hauled().is_none() && self.position.distance(goal) < 6.0 => {
                 self.goal += 1;
                 if usize::from(self.goal) >= WAY.len() {
                     self.resume(tick);
@@ -396,8 +432,17 @@ impl Creature {
     fn advance(&mut self, config: &CreatureConfig) {
         let end = usize::from(self.goal) >= WAY.len();
         let goal = WAY[usize::from(self.goal).min(WAY.len() - 1)];
+        let free = matches!(self.mood, Mood::Walking | Mood::Waiting);
+        let leash = self.hauled().filter(|_| free);
+        let hauled = leash.filter(|leash| leash.distance(self.position) < HAUL);
+        let goal = leash.unwrap_or(goal);
         let (heading, speed) = match self.mood {
-            Mood::Walking => {
+            _ if hauled.is_some() => (
+                self.sight
+                    .map_or(self.yaw, |at| bearing(at - self.position)),
+                0.0,
+            ),
+            Mood::Walking | Mood::Waiting if leash.is_some() || self.mood == Mood::Walking => {
                 let d = goal - self.position;
                 let heading = bearing(d);
                 // Turns first: such a mass does not walk sideways.
@@ -405,10 +450,10 @@ impl Creature {
                 (heading, config.speed * ahead * ahead)
             }
             Mood::Waiting => {
-                let sight = if end { PREY } else { SIGHT };
+                let sight = self.sight.unwrap_or(if end { PREY } else { SIGHT });
                 (bearing(sight - self.position), 0.0)
             }
-            Mood::Crying | Mood::Rising | Mood::Lancing | Mood::Striking => (self.yaw, 0.0),
+            _ => (self.yaw, 0.0),
         };
         // The body waits for a foot left too far behind.
         let stretch = (0..4)
@@ -416,11 +461,17 @@ impl Creature {
             .fold(0.0, f32::max);
         let ease = ((REACH - stretch) / 8.0).clamp(0.0, 1.0);
         let speed = speed * ease;
-        let most = config.turn_speed * ease.max(0.1) * TICK_SECONDS;
+        let haste = if self.sight.is_some() { 1.5 } else { 1.0 };
+        let most = config.turn_speed * haste * ease.max(0.1) * TICK_SECONDS;
         let turn = wrap_angle(heading - self.yaw).clamp(-most, most);
         self.spin = turn / TICK_SECONDS;
         self.yaw = wrap_angle(self.yaw + turn);
-        let wanted = turned(Vec2::NEG_Y, self.yaw) * speed;
+        let mut wanted = turned(Vec2::NEG_Y, self.yaw) * speed;
+        if let Some(leash) = hauled {
+            // Backwards or sideways: it does not choose.
+            let d = leash - self.position;
+            wanted = d.clamp_length_max(DRAGGED / DRAG_EASE) * DRAG_EASE * ease;
+        }
         self.velocity += (wanted - self.velocity) * (0.5 * TICK_SECONDS);
         self.position += self.velocity * TICK_SECONDS;
     }
@@ -514,11 +565,11 @@ pub(crate) fn live(
     creature.advance(rules);
     if creature.mood == Mood::Striking {
         creature.raise(&config.havoc, &bay, tick);
-    } else {
+    } else if creature.mood != Mood::Sinking {
         creature.step(rules, &bay, tick);
     }
 
-    if creature.mood == Mood::Rising {
+    if matches!(creature.mood, Mood::Rising | Mood::Sinking) {
         // The sea it pushes aside carries boats away.
         for mut boat in &mut boats {
             let d = boat.flat() - creature.position;

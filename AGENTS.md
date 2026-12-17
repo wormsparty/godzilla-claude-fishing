@@ -5,7 +5,7 @@ N'essaye pas de builder la variante WASM, ce sera fait par la CI.
 Jeu 3D en Rust. On pêche tranquillement dans une baie. Puis quelque chose de colossal remonte du fond.
 
 Ce fichier est à la fois la vision, le plan d'implémentation et les consignes pour l'agent qui code.
-**État (2026-12-17) : M0, M1 et M4 terminés, M2, M3, M5 et M6 codés.**
+**État (2026-12-17) : M0, M1 et M4 terminés, M2, M3, M5, M6 et M7 codés. La partie se joue du début au générique.**
 - Palettes validées par l'utilisateur : Calme, Présages, et Danger en variante C (rose clair).
 - M2 : baie, ponton, port, ville, digue, phare, personnage, caméra, barque et vagues en place ; tour de la baie à pied et en barque vérifié par les tests de `sim`.
 - M3 : pêche complète, 8 espèces, carnet, radio, café, banc, musique calme, bruitages, interface. Boucle vérifiée par un pêcheur simulé (`sim/tests/fishing.rs`).
@@ -13,7 +13,9 @@ Ce fichier est à la fois la vision, le plan d'implémentation et les consignes 
 - M5 : présages, émergence, silence, fondu des couleurs, musique de danger et lances s'enchaînent depuis l'acte 1, sans chargement. Vérifié par un pêcheur simulé (`sim/tests/story.rs`), par captures, et par l'enregistrement du son d'une partie.
 - M5 dans la version web publiée : vérifié le 2026-12-17 dans Firefox sans fenêtre, 60 images/s (WebGPU) et 61 (WebGL2).
 - M6 : lances au sol, frappes, vagues géantes, immeubles qui s'effondrent, rochers, chutes et reprises, jusqu'au phare, à pied ou en barque. Vérifié par un survivant simulé (`sim/tests/havoc.rs`) et par captures.
-- **Prochaine étape :** faire valider M5 (deuxième essai : fondu vers le rose, musique recomposée, pas discrets) et essayer M6 par l'utilisateur (difficulté, lisibilité des annonces, 10 nouveaux sons ; **l'agent ne peut pas écouter les sons**), vérifier M6 dans la version web construite par la CI, puis M7 (riposte et fin).
+- M6 dans la version web publiée : vérifié le 2026-12-17 dans Firefox sans fenêtre, plan fixe de l'acte 4, 54 images/s (WebGPU) et 61 (WebGL2). Attaques non essayées dans le navigateur.
+- M7 : trois treuils-harpons, la bête traînée vers le dépôt, sortie par la digue, explosions, plan final, titre et générique. Vérifié par un tireur simulé (`sim/tests/riposte.rs`) et par captures.
+- **Prochaine étape :** faire essayer M5, M6 et M7 par l'utilisateur (difficulté, lisibilité, durée totale, sons ; **l'agent ne peut pas écouter les sons**), vérifier M7 dans la version web construite par la CI, puis M8 (finition).
 - **Nouveau héros dans le jeu** (demandé par l'utilisateur, silhouette acceptée le 2026-12-17, « on affinera plus tard ») : modèle généré par `tools/forge/src/angler.rs`, animé par `game/src/figure.rs`. Mouvements à faire essayer à l'utilisateur.
 - Dépôt git local, branche `main`. Ne committer que sur demande.
 
@@ -112,7 +114,7 @@ Explosions, fumée, écume : formes dessinées, aplats et contours, jamais de pa
 - **Lances :** la couronne se charge, des lasers traversent le ciel puis s'abattent en lignes sur la baie ou la ville.
 - **Frappe :** un bras s'abat, onde de choc sur le sol et l'eau.
 - **Appel :** un cri courbe la brume, coupe l'électricité, souffle les vitres.
-- **Filaments :** balayage au sol pour attraper le joueur (acte 5).
+- ~~Filaments~~ : coupés à M7 (§11).
 
 Comportement : machine à états dirigée par un *metteur en scène* qui choisit l'attaque selon la position des joueurs et le rythme. Il poursuit un but et ignore presque le joueur jusqu'à l'acte 5.
 
@@ -250,6 +252,7 @@ cargo run -p game -- --replay captures/flight.ron --from 3500 --eye 22,3.6,190,-
 cargo run --release -p game -- --replay captures/flight.ron --from 3300 --pace on --size 2560x1440   # temps des images, toutes les 5 s
 cargo run -p sim --example story -- captures/story.ron 1   # replay des actes 1 à 3 ; affiche le tick des moments forts
 WGPU_SETTINGS_PRIO=webgl2 cargo run -p game -- ...  # rendu natif avec les limites de WebGL2
+cargo run -p sim --example finale -- captures/finale.ron 1   # replay des actes 5 et 6, jusqu'au générique ; affiche le tick des moments forts
 tools/web_check/run.sh dist/web "?view=3" captures/web.png 8     # essai dans Firefox sans fenêtre
 web/build.sh                                        # version web finale, WebGPU + WebGL2, dans dist/web
 ```
@@ -377,3 +380,17 @@ Prises pendant M6 (2026-12-17) :
 - **Les replays antérieurs à M6 ne se lisent plus.**
 
 Mesures de M6 : en 1440p sur la RTX 4060 Ti, 3 à 6,4 ms par image en moyenne, 10,4 ms au pire moment ; image identique au pixel près avec les limites de WebGL2. Survivant simulé attentif : environ 3 min à pied, 1 min en barque, 0 ou 1 chute. Version web non construite ni essayée.
+
+Prises pendant M7 (2026-12-17) :
+- **Tout est dans `sim/src/riposte.rs`** ; réglages dans `sim.ron` (`riposte`). Le jeu dessine treuils et câbles (`winch.rs`) et les explosions (`blast.rs`).
+- **Le treuil est le combat de pêche à l'envers :** maintenir pour enrouler, relâcher quand elle tire, sinon le câble casse. Les rôles s'échangent ; ne jamais l'expliquer par du texte.
+- **Trois treuils, dans l'ordre :** pied du phare, digue près de la terre, quai près des cuves. Un losange clignote au-dessus du suivant. Chaque câble amène la bête plus près du dépôt, là où rien ne gêne. Câble laissé seul : il glisse, sans casser.
+- **Filaments coupés** (premier sur la liste du §8) : à l'acte 5, les lances visent le treuil occupé et suffisent à faire lâcher prise.
+- **Les explosions attendent que tous les joueurs soient sur la digue**, puis tombent sur la musique : une cuve par temps, puis tout d'un coup.
+- **Plan final :** la caméra passe devant le héros, qui reste aux commandes ; il ne se retourne pas. Elle n'agit pas sur la simulation.
+- **Elle replonge, elle ne meurt pas.** La lueur quitte la baie pendant le générique.
+- **Après la fin :** couleurs des présages, thème calme, puis rideau d'encre sur le titre. Rien ne relance la partie : c'est pour M8.
+- **Dans `fr.ron`, une liste de longueur fixe s'écrit entre parenthèses.** Un fichier illisible fait attendre le jeu sans fin, avec une erreur dans le journal.
+- **Les replays antérieurs à M7 ne se lisent plus.**
+
+Mesures de M7 : en 1440p sur la RTX 4060 Ti, 3,2 à 5,2 ms par image en moyenne, 9,3 ms au pire moment ; image identique au pixel près avec les limites de WebGL2. Tireur simulé : acte 5 en 3 min 30 à 5 min 45 depuis le phare, puis environ 1 min 20 jusqu'au générique. Version web de M7 non construite ni essayée.

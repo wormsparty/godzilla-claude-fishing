@@ -14,10 +14,10 @@ use sim::{
 };
 
 use crate::{
-    GameState, birds, boat, creature, figure, furniture, ground, ruin,
+    GameState, birds, blast, boat, creature, figure, furniture, ground, ruin,
     shapes::{self, Shape},
     simulation::{SimulationStart, View},
-    tackle, water,
+    tackle, water, winch,
 };
 
 /// Fixed viewpoints for captures: eye and target.
@@ -246,6 +246,8 @@ fn spawn(
     stage.sheet(&paints.lit, None).insert(creature::Beams);
     ruin::spawn(&mut stage, &paints, view.current.havoc.buildings.len());
     furniture::spawn(&mut stage, &paints, &bay.comforts);
+    winch::spawn(&mut stage, &paints, bay);
+    blast::spawn(&mut stage, &paints, bay);
     for state in &view.current.boats {
         boat::spawn(
             &mut stage,
@@ -275,6 +277,7 @@ pub fn extent(solid: &Solid) -> Vec2 {
 fn draw_solids(stage: &mut Stage, paints: &Paints, bay: &Bay) {
     let trees: Vec<_> = (0..3).map(|seed| stage.meshes.add(tree(seed))).collect();
     let mut breakwater = Shape::default();
+    let mut tanks = 0;
     for (index, solid) in bay.solids.iter().enumerate() {
         let half = extent(solid);
         let seed = index as u64;
@@ -351,8 +354,8 @@ fn draw_solids(stage: &mut Stage, paints: &Paints, bay: &Bay) {
                     .add(panes.mesh(), &paints.glass, at)
                     .insert((whole(), ruin::Panes));
             }
-            // Only after a fall: see `ruin.rs`.
-            SolidKind::Debris { .. } => {}
+            // After a fall only: see `ruin.rs`; and `winch.rs`.
+            SolidKind::Debris { .. } | SolidKind::Winch => {}
             SolidKind::Shed => draw_shed(stage, paints, solid),
             SolidKind::Tank => {
                 let base = bay.terrain(solid.center);
@@ -374,7 +377,10 @@ fn draw_solids(stage: &mut Stage, paints: &Paints, bay: &Bay) {
                         Vec2::ZERO,
                         0.0,
                     );
-                stage.add(shape.mesh(), &paints.plain, standing(solid, base));
+                stage
+                    .add(shape.mesh(), &paints.plain, standing(solid, base))
+                    .insert(blast::Tank(tanks));
+                tanks += 1;
             }
             SolidKind::Bench => {
                 let bench = furniture::bench(half, solid.top - solid.bottom);

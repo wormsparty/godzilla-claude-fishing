@@ -6,12 +6,12 @@ use crate::sound::{
     Mono, Random, Stereo, add, band, bump, draw, high, low, shape, silence, strike, sweep,
 };
 
-fn drive(sound: &[f32], amount: f32) -> Mono {
+pub fn drive(sound: &[f32], amount: f32) -> Mono {
     sound.iter().map(|x| (x * amount).tanh()).collect()
 }
 
 /// Stones that fall one after the other: how many are left at each moment is given by `crowd`.
-fn stones(
+pub fn stones(
     random: &mut Random,
     seconds: f32,
     count: usize,
@@ -34,7 +34,7 @@ fn stones(
     sound
 }
 
-fn mixed(mut sound: Stereo, other: &Stereo, gain: f32) -> Stereo {
+pub fn mixed(mut sound: Stereo, other: &Stereo, gain: f32) -> Stereo {
     sound.add(0.0, &other.0, gain, -0.8);
     sound.add(0.0, &other.1, gain, 0.8);
     sound
