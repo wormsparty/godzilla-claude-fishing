@@ -5,6 +5,7 @@
 
 mod calm;
 mod creature;
+mod danger;
 mod effects;
 mod radio;
 mod sound;
@@ -17,7 +18,7 @@ use sound::Stereo;
 /// A file name, its Vorbis quality, and how to make it.
 type Piece = (&'static str, f32, fn() -> Stereo);
 
-const PIECES: [Piece; 37] = [
+const PIECES: [Piece; 48] = [
     ("calm_guitar", 3.0, calm::guitar),
     ("calm_piano", 3.0, calm::piano),
     ("calm_warmth", 2.0, calm::warmth),
@@ -25,6 +26,13 @@ const PIECES: [Piece; 37] = [
     ("radio_evening", 0.0, radio::evening),
     ("radio_coast", 0.0, radio::coast),
     ("radio_tuning", 0.0, radio::tuning),
+    ("radio_omen", 0.0, radio::omen),
+    ("danger_bass", 3.0, danger::bass),
+    ("danger_drums", 3.0, danger::drums),
+    ("danger_pulse", 2.0, danger::pulse),
+    ("danger_horns", 3.0, danger::horns),
+    ("danger_choir", 2.0, danger::choir),
+    ("danger_drop", 3.0, danger::drop),
     ("sea", 1.0, effects::sea),
     ("wind", 1.0, effects::wind),
     ("glow", 0.0, effects::glow),
@@ -48,6 +56,10 @@ const PIECES: [Piece; 37] = [
     ("giant_step_2", 2.0, || creature::step(8)),
     ("giant_cry", 4.0, creature::cry),
     ("giant_breath", 1.0, creature::breath),
+    ("giant_call", 1.0, creature::call),
+    ("giant_rise", 3.0, creature::rise),
+    ("lance", 3.0, creature::lance),
+    ("flock", 1.0, effects::flock),
     ("step_wood_1", 1.0, || effects::step(true, 1)),
     ("step_wood_2", 1.0, || effects::step(true, 2)),
     ("step_wood_3", 1.0, || effects::step(true, 3)),

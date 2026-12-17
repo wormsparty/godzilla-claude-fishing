@@ -1,8 +1,15 @@
 //! Skinned surfaces, with the coordinates that hatching follows.
 
-use crate::rig::Binding;
+use crate::rig::{Binding, Rig};
 use bevy_math::{Vec2, Vec3};
 use std::f32::consts::TAU;
+
+pub struct Model {
+    /// Name of the file, without its extension.
+    pub name: &'static str,
+    pub rig: Rig,
+    pub skins: Vec<Skin>,
+}
 
 /// One material of the model.
 #[derive(Default)]

@@ -1,4 +1,4 @@
-//! The theme of the game, as scale degrees: calm in major, and later in minor for the danger.
+//! The theme of the game, as scale degrees: calm in major, and later slow and dark for the danger.
 
 /// Beats per minute of the calm theme.
 pub const CALM_BPM: f32 = 72.0;
@@ -7,6 +7,11 @@ pub const BARS: usize = 24;
 
 /// Semitones above the tonic, one octave from degree 0.
 pub const MAJOR: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
+
+/// Minor with a second degree that leans on the tonic, for the danger.
+pub const DARK: [i32; 7] = [0, 1, 3, 5, 7, 8, 10];
+/// Beats per minute of the danger theme: `sim::BPM`, which times the lances.
+pub const DANGER_BPM: f32 = 108.0;
 
 /// D3.
 pub const TONIC: i32 = 50;
@@ -22,6 +27,10 @@ pub const CHORDS: [i32; BARS] = [
     0, 5, 3, 4, 2, 5, 1, 4, //
     5, 2, 3, 0, 1, 3, 4, 4,
 ];
+
+/// Root under each pair of bars of the danger, in semitones above the lowest D.
+/// Almost still: it only leaves the tonic for what grates against it.
+pub const DANGER_ROOTS: [i32; BARS / 2] = [0, 5, 0, 1, 0, 5, 1, 7, 0, 1, 0, 6];
 
 /// The melody: beat from the start, length in beats, degree above the tonic.
 /// Two calls that rise, one long answer that comes back down. Silence is part of it.

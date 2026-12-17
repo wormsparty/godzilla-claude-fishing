@@ -1,6 +1,6 @@
 //! Binary glTF: one skinned mesh, one primitive for each material.
 
-use crate::thalgrun::Model;
+use crate::mesh::Model;
 use bevy_math::Vec3;
 use serde_json::{Value, json};
 
@@ -138,13 +138,13 @@ pub fn encode(model: &Model) -> Vec<u8> {
         })
         .collect();
     let body = nodes.len();
-    nodes.push(json!({"name": "thalgrun", "mesh": 0, "skin": 0}));
+    nodes.push(json!({"name": model.name, "mesh": 0, "skin": 0}));
     let document = json!({
         "asset": {"version": "2.0", "generator": "forge"},
         "scene": 0,
         "scenes": [{"nodes": [0, body]}],
         "nodes": nodes,
-        "meshes": [{"name": "thalgrun", "primitives": primitives}],
+        "meshes": [{"name": model.name, "primitives": primitives}],
         "skins": [{"joints": (0..bones.len()).collect::<Vec<_>>(), "inverseBindMatrices": inverse, "skeleton": 0}],
         "materials": model.skins.iter().map(|skin| json!({"name": skin.name})).collect::<Vec<_>>(),
         "buffers": [{"byteLength": buffer.bytes.len()}],

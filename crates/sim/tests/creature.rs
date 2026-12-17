@@ -6,7 +6,7 @@ use common::{flat, setup};
 
 fn awake() -> Sim {
     let mut setup = setup(2);
-    setup.act = Act::Emergence;
+    setup.act = Act::Devastation;
     Sim::new(&setup)
 }
 

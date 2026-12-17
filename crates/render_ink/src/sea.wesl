@@ -44,7 +44,7 @@ fn vertex(@builtin(instance_index) instance_index: u32, @location(0) position: v
 }
 
 // Light and ink. `lift` is how much the slope of the waves turns towards the sun.
-// `threat`: 0 for a sea without any dark stroke, where only fish are dark.
+// `threat`: 0 for a sea without any dark stroke, where only fish are dark. They grow with it.
 fn drawing(p: vec2<f32>, distance: f32, lift: f32, clock: f32, metres_per_pixel: f32, threat: f32) -> vec2<f32> {
     // Strokes double in size each time they would become too small on screen.
     let level = max(log2(metres_per_pixel * 46.0), -1.4);
@@ -62,8 +62,9 @@ fn drawing(p: vec2<f32>, distance: f32, lift: f32, clock: f32, metres_per_pixel:
     let spread = mix(0.10, 0.24, patches);
     var light = 0.55;
     light += 0.45 * step(0.83 - spread * 0.55, waves);
-    light -= 0.28 * step(waves, 0.12 + spread * 0.75) * threat;
-    let ink = step(waves, 0.10 + spread * 0.42) * threat;
+    let absent = (1.0 - threat) * 0.5 + step(threat, 0.0);
+    light -= 0.28 * step(waves, 0.12 + spread * 0.75 - absent);
+    let ink = step(waves, 0.10 + spread * 0.42 - absent);
     // Too far to tell strokes apart.
     let far = smoothstep(350.0, 900.0, distance);
     return vec2(mix(light, 0.55, step(0.5, far)), ink * (1.0 - far));

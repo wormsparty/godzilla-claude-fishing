@@ -152,8 +152,16 @@ pub fn spawn(
         .block(Vec3::new(-0.06, -0.85, 0.12), Vec3::new(0.12, 1.0, 0.18))
         .block(Vec3::new(-0.025, 0.24, -0.72), Vec3::new(0.05, 0.05, 0.75));
     stage
-        .add(motor.mesh(), dark, Transform::from_xyz(0.0, 0.42, 2.5))
+        .add(motor.mesh(), dark, Transform::from_translation(TILLER.0))
         .insert((ChildOf(root), Motor(id)));
+}
+
+/// Axis of the motor in the boat, then the end of the tiller from there.
+pub const TILLER: (Vec3, Vec3) = (Vec3::new(0.0, 0.42, 2.5), Vec3::new(0.0, 0.265, -0.64));
+
+/// Angle of the motor around its axis.
+pub fn steering(boat: &sim::BoatState) -> f32 {
+    (-boat.spin.y * 0.6).clamp(-0.6, 0.6)
 }
 
 pub fn place(
@@ -171,7 +179,7 @@ pub fn place(
     }
     for (motor, mut transform) in &mut motors {
         if let Some(boat) = view.boat(motor.0, fraction) {
-            transform.rotation = Quat::from_rotation_y((-boat.spin.y * 0.6).clamp(-0.6, 0.6));
+            transform.rotation = Quat::from_rotation_y(steering(&boat));
         }
     }
 }

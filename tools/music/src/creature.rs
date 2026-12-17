@@ -138,3 +138,87 @@ pub fn breath() -> Stereo {
     sound.add(0.0, &hum, 0.12, 0.0);
     sound.crossfaded(2.0).level(0.7)
 }
+
+/// Heard once from far under the sea, while the fish flee.
+pub fn call() -> Stereo {
+    let mut random = Random::new(53);
+    let mut sound = Stereo::default();
+    const LENGTH: f32 = 6.0;
+    for (midi, pan) in [(29.0, -0.3), (36.1, 0.3), (41.0, 0.0)] {
+        let base = hertz(midi);
+        let raw = voice(
+            &mut random,
+            LENGTH,
+            |t| base * (1.0 + 0.10 * (PI * t / LENGTH).sin() - 0.02 * t),
+            0.25,
+        );
+        let muffled = low(&low(&drive(&raw, 1.4), 260.0), 320.0);
+        sound.add(0.3, &shape(muffled, bump(2.6, LENGTH)), 0.6, pan);
+    }
+    sound.room(95.0, 7.0, 1.4).level(0.7)
+}
+
+/// 15 s: the sea opens, the mass comes out, water falls from it.
+pub fn rise() -> Stereo {
+    const LENGTH: f32 = 17.0;
+    let mut random = Random::new(59);
+    let mut sound = Stereo::default();
+    let floor = sweep(LENGTH, |t| 23.0 + 1.1 * t + 1.5 * (TAU * 0.31 * t).sin());
+    let floor = drive(&shape(floor, bump(10.5, LENGTH)), 2.4);
+    sound.add(0.0, &floor, 0.75, 0.0);
+    let grumble = low(&random.noise(LENGTH), 170.0);
+    let rolling = |t: f32| bump(9.0, LENGTH)(t) * (0.7 + 0.3 * (TAU * 2.3 * t).sin());
+    sound.add(0.0, &shape(grumble, rolling), 3.0, 0.0);
+    for pan in [-0.8, 0.8] {
+        // Cataracts, louder once the shoulders are out.
+        let water = low(&high(&random.noise(LENGTH), 300.0), 4200.0);
+        let surge = random.range(0.5, 0.8);
+        let falling =
+            move |t: f32| bump(9.5, LENGTH)(t).powi(2) * (0.8 + 0.2 * (TAU * surge * t).sin());
+        sound.add(0.0, &shape(water, falling), 0.5, pan);
+    }
+    // Stone grinding on stone.
+    for _ in 0..34 {
+        let at = random.range(2.0, 14.0);
+        let length = random.range(0.25, 0.9);
+        let grind = band(&random.noise(length), random.range(140.0, 620.0), 3.0);
+        let pan = random.range(-0.6, 0.6);
+        sound.add(at, &shape(grind, bump(length * 0.3, length)), 0.8, pan);
+    }
+    // The hull on its back, carried up.
+    for (k, ratio) in [1.0f32, 1.52, 2.21].into_iter().enumerate() {
+        let glide = move |t: f32| 96.0 * ratio * (1.0 + 0.22 * (t / 5.0).powi(2));
+        let metal = shape(sweep(5.0, glide), bump(2.5, 5.0));
+        sound.add(5.0 + 0.4 * k as f32, &metal, 0.10, 0.4 - 0.4 * k as f32);
+    }
+    sound.room(90.0, 5.0, 0.5).level(0.95)
+}
+
+/// Light that tears the air: a fall in pitch, a crackle, then the sky that closes again.
+pub fn lance() -> Stereo {
+    let mut random = Random::new(61);
+    let mut sound = Stereo::default();
+    for (detune, pan) in [(1.0, -0.5), (1.013, 0.5)] {
+        let mut phase = 0.0f32;
+        let beam = draw(1.3, |t| {
+            let pitch = detune * (74.0 + 1500.0 * (-t / 0.075).exp() + 240.0 * (-t / 0.4).exp());
+            phase = (phase + pitch / RATE).fract();
+            let buzz = (TAU * phase + 2.2 * (-t / 0.5).exp() * (TAU * 2.0 * phase).sin()).sin();
+            buzz + 0.4 * (2.0 * phase - 1.0)
+        });
+        let beam = low(&drive(&shape(beam, strike(0.003, 0.34)), 2.0), 5200.0);
+        sound.add(0.0, &beam, 0.5, pan);
+    }
+    let crack = high(&random.noise(0.5), 1400.0);
+    sound.add(0.0, &shape(crack, strike(0.001, 0.05)), 0.5, 0.0);
+    let boom = sweep(1.6, |t| 34.0 + 60.0 * (-t / 0.06).exp());
+    sound.add(
+        0.01,
+        &drive(&shape(boom, strike(0.004, 0.4)), 2.4),
+        0.7,
+        0.0,
+    );
+    let air = low(&high(&random.noise(1.8), 250.0), 2200.0);
+    sound.add(0.05, &shape(air, bump(0.22, 1.7)), 0.3, 0.0);
+    sound.room(70.0, 4.0, 0.55).level(0.9)
+}

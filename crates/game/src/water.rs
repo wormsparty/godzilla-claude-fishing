@@ -3,7 +3,7 @@
 use std::f32::consts::TAU;
 
 use bevy::prelude::*;
-use sim::{Fight, Lure, Rod, SeaFrame, SimEvent, SimRng};
+use sim::{Fight, Glow, Lure, Rod, SeaFrame, SimEvent, SimRng};
 
 use crate::{
     input::LocalPlayer,
@@ -33,8 +33,9 @@ struct Drop {
 pub enum Sheet {
     /// Fish seen through the water.
     Shadows,
-    /// Rings and glow.
-    Lights,
+    Rings,
+    /// The light that comes from below: neither shade nor haze hides it.
+    Glow,
     /// Drops in the air.
     Spray,
 }
@@ -63,7 +64,8 @@ pub fn spawn(stage: &mut Stage, paints: &Paints) {
         .insert(Sheet::Shadows);
     stage
         .sheet(&paints.plain, Some(SEA_TAG))
-        .insert(Sheet::Lights);
+        .insert(Sheet::Rings);
+    stage.sheet(&paints.lit, Some(SEA_TAG)).insert(Sheet::Glow);
     stage.sheet(&paints.plain, None).insert(Sheet::Spray);
 }
 
@@ -159,6 +161,10 @@ pub fn live(
                         surface.splash(at, 6, 1.8 + 1.4 * stamina);
                     }
                 }
+                Rod::Snagged { .. } => {
+                    surface.ring(at.xz(), 1.8, 1.4, 0.0);
+                    surface.splash(at, 3, 2.4);
+                }
                 Rod::Fighting(_) | Rod::Waiting { reeling: true, .. } => {
                     surface.ring(at.xz(), 0.6, 0.9, 0.0);
                 }
@@ -246,6 +252,35 @@ fn draw_ring(shape: &mut Shape, skin: &Skin, ring: &Ring) {
     }
 }
 
+fn draw_glow(shape: &mut Shape, skin: &Skin, light: &Glow) {
+    let count = ((260.0 * light.reach / 8.5) as u32).min(620);
+    // Dots touch each other in the middle, once it has swollen.
+    let full = ((light.reach - 10.0) / 12.0).clamp(0.0, 1.0);
+    // Distance between two dots.
+    let gap = light.reach * (std::f32::consts::PI / count as f32).sqrt();
+    for i in 0..count {
+        // Sunflower seeds: even, without rows.
+        let out = (i as f32 / count as f32).sqrt();
+        let at = light.at + Vec2::from_angle(i as f32 * 2.399_963) * out * light.reach;
+        let size = (0.45 + 0.5 * full) * gap * (1.0 - out * out) * light.strength;
+        if size < 0.03 {
+            continue;
+        }
+        let center = skin.on(at);
+        let corner = |x: f32, z: f32| center + Vec3::new(x, 0.0, z) * size;
+        shape.face_towards(
+            &[
+                corner(1.0, 0.0),
+                corner(0.0, 1.0),
+                corner(-1.0, 0.0),
+                corner(0.0, -1.0),
+            ],
+            Vec3::Y,
+            Vec3::X,
+        );
+    }
+}
+
 /// A fish from above: a leaf and a tail.
 fn draw_shadow(shape: &mut Shape, skin: &Skin, at: Vec2, ahead: Vec2, length: f32, swim: f32) {
     let side = ahead.perp();
@@ -308,18 +343,21 @@ pub fn draw(
                     for i in 0..count {
                         let seed = (index as u32 * 16 + i) as f32;
                         let radius = 0.9 + 2.4 * (seed * 0.618).fract();
-                        let pace = 0.34 * (1.5 - radius * 0.2);
+                        // Those that flee do not turn any more.
+                        let calm = f32::from(u8::from(!shoal.fleeing));
+                        let pace = 0.34 * (1.5 - radius * 0.2) * calm;
                         let angle = seed * 2.4 + seconds * pace;
                         let out = Vec2::from_angle(angle);
-                        let at = shoal.at + out * Vec2::new(radius, radius * 0.75);
+                        let spread = Vec2::new(radius, radius * 0.75) * (2.0 - calm);
+                        let at = shoal.at + out * spread;
                         let ahead = (out.perp() * Vec2::new(1.0, 0.75) * pace * radius
                             + shoal.velocity)
                             .normalize_or(Vec2::X);
                         let length = 1.3 + 0.7 * (seed * 0.37).fract();
                         // Now and then one goes too deep to be seen.
                         let depth = (seconds * 0.23 + seed * 1.9).sin();
-                        if depth > -0.55 {
-                            let swim = (seconds * 5.0 + seed).sin();
+                        if depth > -0.55 || shoal.fleeing {
+                            let swim = (seconds * (14.0 - 9.0 * calm) + seed).sin();
                             draw_shadow(&mut shape, &skin, at, ahead, length, swim);
                         }
                     }
@@ -357,7 +395,7 @@ pub fn draw(
                     }
                 }
             }
-            Sheet::Lights => {
+            Sheet::Rings => {
                 for ring in &surface.rings {
                     if ring.at.distance(eye) < FAR {
                         draw_ring(&mut shape, &skin, ring);
@@ -389,31 +427,14 @@ pub fn draw(
                         }
                     }
                 }
-                // A patch of dots that breathes: never bright, never explained.
-                let center = sim::glow(tick);
-                if view.current.act.act == sim::Act::Calm && center.distance(eye) < 2.0 * FAR {
-                    let breath = 0.5 + 0.5 * (seconds * TAU / 13.0).sin();
-                    let reach = 7.0 + 2.5 * breath;
-                    for i in 0..260u32 {
-                        // Sunflower seeds: even, without rows.
-                        let out = (i as f32 / 260.0).sqrt();
-                        let at = center + Vec2::from_angle(i as f32 * 2.399_963) * out * reach;
-                        let size = 0.42 * (1.0 - out * out) * (0.15 + 0.85 * breath);
-                        if size < 0.03 {
-                            continue;
-                        }
-                        let corner = |x: f32, z: f32| skin.on(at + Vec2::new(x, z) * size);
-                        shape.face_towards(
-                            &[
-                                corner(1.0, 0.0),
-                                corner(0.0, 1.0),
-                                corner(-1.0, 0.0),
-                                corner(0.0, -1.0),
-                            ],
-                            Vec3::Y,
-                            Vec3::X,
-                        );
-                    }
+            }
+            Sheet::Glow => {
+                // A patch of dots that breathes: never explained.
+                let light = sim::glow(view.current.act, &view.current.story, tick);
+                if let Some(light) = light
+                    && light.at.distance(eye) < 5.0 * FAR
+                {
+                    draw_glow(&mut shape, &skin, &light);
                 }
             }
             Sheet::Spray => {

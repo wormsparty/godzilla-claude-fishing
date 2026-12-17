@@ -132,7 +132,7 @@ impl Rig {
         rig
     }
 
-    fn add(
+    pub fn add(
         &mut self,
         name: &str,
         parent: Option<usize>,

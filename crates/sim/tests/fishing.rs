@@ -212,8 +212,10 @@ fn shoals_and_glow_stay_in_the_water() {
     for tick in 0..60 * 60 * 10 {
         sim.step(&[]);
         if tick % 60 == 0 {
-            assert!(bay.is_water(glow(tick as f64), -2.0), "glow at {tick}");
-            for shoal in sim.snapshot().shoals {
+            let now = sim.snapshot();
+            let light = glow(now.act, &now.story, tick as f64).unwrap();
+            assert!(bay.is_water(light.at, -2.0), "glow at {tick}");
+            for shoal in now.shoals {
                 assert!(bay.is_water(shoal.at, 0.0), "{shoal:?}");
             }
         }

@@ -6,6 +6,7 @@ use sim::{Fight, Lure, PlayerState, Rod, Species};
 use crate::{
     figure::Figure,
     fish,
+    input::LocalPlayer,
     scene::{Paints, Stage},
     shapes::{Shape, redraw},
     simulation::View,
@@ -20,9 +21,9 @@ const LEGIBLE: f32 = 6.5;
 /// Rod of the player at this index, in the frame of the body.
 #[derive(Component)]
 pub struct Tackle {
-    index: usize,
-    grip: Vec3,
-    direction: Vec3,
+    pub index: usize,
+    pub grip: Vec3,
+    pub direction: Vec3,
     /// Pull of the line at the tip: 0 straight, 1 about to break.
     bend: f32,
     /// World position of the tip, once drawn.
@@ -104,14 +105,19 @@ fn posture(player: &PlayerState, since_cast: f32) -> (Vec3, Vec3) {
     let aim = |pitch: f32, turn: f32| {
         Quat::from_rotation_y(turn) * Quat::from_rotation_x(pitch) * Vec3::NEG_Z
     };
-    let hand = Vec3::new(0.205, 0.94, -0.47);
+    let seated = player.aboard.is_some() || player.seat.is_some();
+    let hand = if seated {
+        Vec3::new(0.16, 0.76, -0.36)
+    } else {
+        Vec3::new(0.17, 1.04, -0.36)
+    };
     match player.rod {
         // Laid on the benches of the boat.
-        Rod::Idle if at_tiller => (Vec3::new(-0.5, 0.83, -0.1), Vec3::NEG_Z),
-        // In hand, resting on the shoulder: see `CARRY` in `figure.rs`.
+        Rod::Idle if at_tiller => (Vec3::new(-0.5, 0.39, -0.1), Vec3::NEG_Z),
+        // In hand, resting on the shoulder.
         Rod::Idle | Rod::Showing { .. } => (
-            Vec3::new(0.225, 0.80, -0.31),
-            Vec3::new(0.06, 0.82, 0.46).normalize(),
+            Vec3::new(0.215, 1.02, -0.27),
+            Vec3::new(-0.02, 0.85, 0.50).normalize(),
         ),
         Rod::Charging { power } => (
             hand + Vec3::new(0.02, 0.12, 0.22) * power,
@@ -126,6 +132,11 @@ fn posture(player: &PlayerState, since_cast: f32) -> (Vec3, Vec3) {
         Rod::Fighting(fight) => (
             hand + Vec3::new(-0.05, 0.06, 0.08),
             aim(1.12 - 0.35 * fight.lean.abs(), fight.lean * 0.95),
+        ),
+        // Pulled down, little by little.
+        Rod::Snagged { tension, .. } => (
+            hand + Vec3::new(-0.05, 0.06, 0.04),
+            aim(1.1 - 0.7 * tension, 0.0),
         ),
     }
 }
@@ -156,6 +167,7 @@ pub fn pose(
             (tackle.direction + (direction - tackle.direction) * share).normalize_or(direction);
         let bend = match player.rod {
             Rod::Fighting(fight) => 0.15 + 0.85 * fight.tension.min(1.1),
+            Rod::Snagged { tension, .. } => 0.2 + 1.1 * tension,
             Rod::Waiting {
                 lure: Lure::Bite { .. },
                 ..
@@ -176,6 +188,7 @@ pub fn draw(
     view: Res<View>,
     mut meshes: ResMut<Assets<Mesh>>,
     camera: Query<&Transform, (With<Camera3d>, Without<Figure>)>,
+    local: Res<LocalPlayer>,
     figures: Query<(&Figure, &Transform)>,
     mut tackles: Query<&mut Tackle>,
     mut rods: Query<(&RodMesh, &Mesh3d, &mut Visibility), Without<LineMesh>>,
@@ -211,10 +224,10 @@ pub fn draw(
         let Some(player) = view.player(index, fraction) else {
             continue;
         };
-        let Some((_, body)) = figures.iter().find(|(figure, _)| figure.index == index) else {
+        let Some((figure, body)) = figures.iter().find(|(figure, _)| figure.index == index) else {
             continue;
         };
-        let grip = body.transform_point(tackle.grip);
+        let grip = body.transform_point(tackle.grip + figure.sway);
         let direction = body.rotation * tackle.direction;
 
         // Where the line ends.
@@ -235,7 +248,9 @@ pub fn draw(
                 let at = at + side;
                 Some(Vec3::new(at.x, sea.height(at) + dip * size, at.y))
             }
-            Rod::Fighting(Fight { at, .. }) => Some(Vec3::new(at.x, sea.height(at) - 0.1, at.y)),
+            Rod::Fighting(Fight { at, .. }) | Rod::Snagged { at, .. } => {
+                Some(Vec3::new(at.x, sea.height(at) - 0.1, at.y))
+            }
             _ => None,
         };
 
@@ -268,13 +283,27 @@ pub fn draw(
             ],
         )
         .tube(5, &points);
-        let under = (Vec3::NEG_Y - direction * direction.dot(Vec3::NEG_Y))
-            .normalize_or(body.rotation * Vec3::NEG_Z);
-        let axle = direction.cross(under);
-        let reel = grip + direction * 0.16 + under * 0.075;
+        let (reel, axle) = reel(tackle.grip + figure.sway, tackle.direction);
+        let (reel, axle) = (body.transform_point(reel), body.rotation * axle);
+        let reeling = match player.rod {
+            Rod::Waiting { reeling, .. } => reeling,
+            Rod::Fighting(_) => {
+                index == usize::from(local.id.0)
+                    && local.command.buttons.contains(sim::Buttons::PRIMARY)
+            }
+            _ => false,
+        };
+        let turning = if reeling { seconds } else { 0.0 };
+        let (handle, _) = crank(tackle.grip + figure.sway, tackle.direction, turning);
+        let handle = body.transform_point(handle);
         rod.tube(
             8,
             &[(reel - axle * 0.035, 0.045), (reel + axle * 0.035, 0.045)],
+        )
+        .tube(4, &[(reel + axle * 0.04, 0.007), (handle, 0.007)])
+        .tube(
+            5,
+            &[(handle - axle * 0.02, 0.011), (handle + axle * 0.03, 0.011)],
         )
         .leaf(&ring(reel + axle * 0.036, axle, 0.045), direction)
         .leaf(&ring(reel - axle * 0.036, axle, 0.045), direction);
@@ -302,6 +331,7 @@ pub fn draw(
             };
             let trembling = match player.rod {
                 Rod::Fighting(fight) => 0.02 * (fight.tension - 0.75).max(0.0),
+                Rod::Snagged { tension, .. } => 0.03 * tension,
                 _ => 0.0,
             };
             let at = |t: f32| {
@@ -342,7 +372,8 @@ pub fn draw(
             if *owner != index {
                 continue;
             }
-            let shown = end.filter(|_| !matches!(player.rod, Rod::Fighting(_)));
+            let shown =
+                end.filter(|_| !matches!(player.rod, Rod::Fighting(_) | Rod::Snagged { .. }));
             visibility.set_if_neq(if shown.is_some() {
                 Visibility::Inherited
             } else {
@@ -381,17 +412,33 @@ pub fn draw(
             if let Some(length) = held {
                 // It still moves a little.
                 let twitch = 0.05 * (seconds * 9.0).sin() * (seconds * 1.7).sin().max(0.0);
-                *transform =
-                    Transform::from_translation(body.transform_point(Vec3::new(0.0, 1.22, -0.62)))
-                        .with_rotation(
-                            body.rotation
-                                * Quat::from_euler(EulerRot::YZX, twitch, -0.07 + twitch, 0.15),
-                        )
-                        // Small ones are drawn a little larger than life, to be recognized.
-                        .with_scale(Vec3::splat(length.max(0.62 * length + 0.24)));
+                *transform = Transform::from_translation(
+                    body.transform_point(Vec3::new(0.0, 1.21, -0.50) + figure.sway),
+                )
+                .with_rotation(
+                    body.rotation * Quat::from_euler(EulerRot::YZX, twitch, -0.07 + twitch, 0.15),
+                )
+                // Small ones are drawn a little larger than life, to be recognized.
+                .with_scale(Vec3::splat(length.max(0.62 * length + 0.24)));
             }
         }
     }
+}
+
+/// Place of the reel under the rod and direction of its axle, to the left.
+fn reel(grip: Vec3, direction: Vec3) -> (Vec3, Vec3) {
+    let under = (Vec3::NEG_Y - direction * direction.dot(Vec3::NEG_Y)).normalize_or(Vec3::NEG_Z);
+    (
+        grip + direction * 0.16 + under * 0.075,
+        direction.cross(under),
+    )
+}
+
+/// Handle of the reel, and its axis. `turning`: for how long one has been winding, in seconds.
+pub fn crank(grip: Vec3, direction: Vec3, turning: f32) -> (Vec3, Vec3) {
+    let (center, axle) = reel(grip, direction);
+    let turn = Quat::from_axis_angle(axle, turning * 9.0);
+    (center + axle * 0.075 + turn * direction * 0.045, axle)
 }
 
 fn ring(center: Vec3, axis: Vec3, radius: f32) -> Vec<Vec3> {

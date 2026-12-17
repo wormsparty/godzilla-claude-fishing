@@ -84,11 +84,13 @@ fn cloud(heading: f32, height: f32, weather: vec2<f32>) -> Cloud {
         for (var side = -1.0; side <= 1.0; side += 1.0) {
             let index = cell + side;
             let seed = vec2((index + count) % count, l * 17.0 + 3.0);
-            if hash(seed) > weather.x {
+            // Clouds grow when the sky changes, instead of appearing.
+            let grown = saturate((weather.x - hash(seed)) / 0.05);
+            if grown <= 0.0 {
                 continue;
             }
             let centre = (index + 0.5 + (hash(seed + 5.0) - 0.5) * 0.5) * width;
-            let span = width * mix(0.26, 0.5, hash(seed + 9.0)) * (0.75 + 0.5 * weather.y);
+            let span = width * mix(0.26, 0.5, hash(seed + 9.0)) * (0.75 + 0.5 * weather.y) * grown;
             let ground = base + (hash(seed + 2.0) - 0.5) * 0.05;
             if abs(x - centre) > span * 1.6 || height < ground {
                 continue;
@@ -113,11 +115,16 @@ fn cloud(heading: f32, height: f32, weather: vec2<f32>) -> Cloud {
     return best;
 }
 
-// Returns a palette index, and whether the pen draws here.
-fn sky(ray: vec3<f32>, pixel: vec2<f32>, weather: vec2<f32>) -> vec2<i32> {
+// For each weather: a palette index, and whether the pen draws here.
+struct Sky {
+    fair: vec2<i32>,
+    storm: vec2<i32>,
+}
+
+fn sky(ray: vec3<f32>, pixel: vec2<f32>, weather: vec2<f32>) -> Sky {
     let height = asin(clamp(ray.y, -1.0, 1.0));
     if dot(ray, ink.sun.xyz) > 0.9988 {
-        return vec2(LIGHT, 0);
+        return Sky(vec2(LIGHT, 0), vec2(LIGHT, 0));
     }
     var base = MAIN;
     let glow = (0.36 - height) / 0.20;
@@ -126,20 +133,16 @@ fn sky(ray: vec3<f32>, pixel: vec2<f32>, weather: vec2<f32>) -> vec2<i32> {
     }
     let here = cloud(atan2(ray.x, -ray.z), height, weather);
     if here.inside <= 0.0 {
-        return vec2(base, 0);
+        return Sky(vec2(base, 0), vec2(base, 0));
     }
     let outline = here.inside < mix(0.0016, 0.0032, weather.y);
-    if weather.y > 0.5 {
-        // Storm: dark masses with a lit rim and hatched hollows.
-        let slant = fract((pixel.x * 0.45 + pixel.y) / (8.0 * ink.style.w) + noise(pixel / 60.0) * 0.5);
-        let hollow = saturate(0.25 - here.lit);
-        return vec2(select(SHADOW, MAIN, here.lit > 0.62), select(0, 1, outline || slant < hollow * 0.8));
-    }
-    if outline {
-        return vec2(SHADOW, 0);
-    }
+    // Storm: dark masses with a lit rim and hatched hollows.
+    let slant = fract((pixel.x * 0.45 + pixel.y) / (8.0 * ink.style.w) + noise(pixel / 60.0) * 0.5);
+    let hollow = saturate(0.25 - here.lit);
+    let storm = vec2(select(SHADOW, MAIN, here.lit > 0.62), select(0, 1, outline || slant < hollow * 0.8));
     let shade = saturate((0.12 - here.lit) * 1.6);
-    return vec2(select(LIGHT, MAIN, dots(pixel) > 1.0 - shade * 0.8), 0);
+    let fair = select(LIGHT, MAIN, dots(pixel) > 1.0 - shade * 0.8);
+    return Sky(vec2(select(fair, SHADOW, outline), 0), storm);
 }
 
 fn haze_level(distance: f32, pixel: vec2<f32>) -> i32 {
@@ -236,10 +239,15 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var color = LIGHT;
     var drawn = 0.0;
     var drawn_color = INK;
+    var storm = vec2(LIGHT, 0);
+    // How much of the stormy drawing shows: it soaks through the fair one while the weather turns.
+    var soaked = 0.0;
     if here.id == 0.0 {
         let painted = sky(ray, pixel, weather);
-        color = painted.x;
-        drawn = f32(painted.y);
+        color = painted.fair.x;
+        drawn = f32(painted.fair.y);
+        storm = painted.storm;
+        soaked = smoothstep(0.1, 0.9, weather.y);
     } else {
         color = tone(here.light, pixel);
         drawn = smoothstep(0.3, 0.7, here.ink);
@@ -267,6 +275,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     if !shines && lines.ink > 0.0 && line_level < 3 {
         drawn = 1.0;
+        soaked = 0.0;
         drawn_color = select(INK, SHADOW, line_level >= 2 && !looming);
         if looming && lines.edge == 0.0 && color == INK {
             // White lines of a black drawing.
@@ -286,12 +295,20 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if crest == 1 {
         color = LIGHT;
         drawn = 0.0;
+        soaked = 0.0;
     } else if crest == 2 {
         color = INK;
         drawn = 0.0;
+        soaked = 0.0;
     }
 
     let paint = select(ink.palette_from[color], ink.palette_to[color], after);
     let pen = select(ink.palette_from[drawn_color], ink.palette_to[drawn_color], after);
-    return vec4(mix(paint.rgb, pen.rgb, drawn), 1.0);
+    var shown = mix(paint.rgb, pen.rgb, drawn);
+    if soaked > 0.0 {
+        let index = select(storm.x, INK, storm.y == 1);
+        let stormy = select(ink.palette_from[index], ink.palette_to[index], after);
+        shown = mix(shown, stormy.rgb, soaked);
+    }
+    return vec4(shown, 1.0);
 }

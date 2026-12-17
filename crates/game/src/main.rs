@@ -1,7 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod angler;
 mod audio;
 mod birds;
+mod board;
 mod boat;
 mod camera;
 mod config;
@@ -13,6 +15,7 @@ mod ground;
 mod input;
 mod mood;
 mod options;
+mod rigged;
 mod scene;
 mod shapes;
 mod shot;
@@ -82,6 +85,7 @@ fn main() -> AppExit {
 
     let mut app = App::new();
     app.add_plugins(plugins)
+        .add_systems(Startup, rigged::Models::load)
         .insert_resource(options)
         .init_state::<GameState>()
         .add_plugins((
@@ -93,6 +97,7 @@ fn main() -> AppExit {
             scene::ScenePlugin,
             camera::CameraPlugin,
             creature::CreaturePlugin,
+            board::BoardPlugin,
             ui::UiPlugin,
         ));
     if let Some(replay) = playback {

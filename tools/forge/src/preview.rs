@@ -1,14 +1,13 @@
 //! Quick look at the model without the game: shaded views above, silhouettes below.
 
-use crate::thalgrun::Model;
+use crate::mesh::Model;
 use bevy_math::{Vec2, Vec3};
 use std::{fs::File, io::BufWriter, path::Path};
 
 const SIDE: usize = 900;
-/// Metres across a view.
-const SPAN: f32 = 180.0;
 
-pub fn save(model: &Model, path: &Path) -> Result<(), String> {
+/// `span`: metres across a view.
+pub fn save(model: &Model, center: Vec3, span: f32, path: &Path) -> Result<(), String> {
     // Directions one looks from.
     let eyes = [
         Vec3::new(0.0, 0.06, -1.0),
@@ -23,14 +22,14 @@ pub fn save(model: &Model, path: &Path) -> Result<(), String> {
         let right = Vec3::Y.cross(eye).normalize();
         let up = eye.cross(right);
         let mut depths = vec![f32::MIN; SIDE * SIDE];
-        let center = Vec3::new(0.0, 70.0, 4.0);
         for skin in &model.skins {
             let tone = match skin.name {
                 "hide" => 0.5,
                 "basalt" => 0.8,
                 "horn" => 1.0,
                 "wreck" => 0.9,
-                _ => -1.0,
+                "glow" => -1.0,
+                _ => 0.8,
             };
             for triangle in &skin.triangles {
                 let world = triangle.map(|i| skin.positions[i as usize] - center);
@@ -38,7 +37,7 @@ pub fn save(model: &Model, path: &Path) -> Result<(), String> {
                 if normal.dot(eye) <= 0.0 {
                     continue;
                 }
-                let scale = SIDE as f32 / SPAN;
+                let scale = SIDE as f32 / span;
                 let p =
                     world.map(|w| Vec2::new(w.dot(right), -w.dot(up)) * scale + SIDE as f32 / 2.0);
                 let z = world.map(|w| w.dot(eye));

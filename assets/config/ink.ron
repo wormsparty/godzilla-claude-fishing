@@ -8,6 +8,7 @@
         drawing_rate: 12.0,
     ),
     wave_seconds: 2.0,
+    fade_seconds: 32.0,
     calm: (
         ink: "#14202B", shadow: "#3F6C80", main: "#8EC9D6", light: "#F3EBD8",
         cloud_cover: 0.55, cloud_darkness: 0.0,

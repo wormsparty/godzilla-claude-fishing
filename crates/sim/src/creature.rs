@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 
 use crate::{
-    Bay, SeaState, Shock, SimConfig, SimEvent, SimRng, TICK_RATE, TICK_SECONDS,
+    Bay, SeaState, Shock, SimConfig, SimEvent, SimRng, Story, TICK_RATE, TICK_SECONDS,
     bay::DEEP,
     boat::Boat,
     player::wrap_angle,
+    story::ticks,
     world::{Events, Tick},
 };
 
@@ -37,6 +38,19 @@ const SIGHT: Vec2 = Vec2::new(-30.0, 60.0);
 const SETTLED: f32 = 7.0;
 /// How far a foot can be from its place at rest, in metres.
 const REACH: f32 = 30.0;
+/// How deep it crouches before it rises, in metres: nothing of it is seen.
+const CROUCH: f32 = 152.0;
+/// Room taken by the body while it comes out, in metres.
+const BODY: f32 = 62.0;
+/// Beats per minute of the music of danger. Lances keep its time.
+pub const BPM: f32 = 108.0;
+/// Beats of a bar at which lances leave, one per horn.
+const PATTERN: [(f32, u8); 6] = [(0.0, 2), (0.75, 5), (1.5, 0), (2.5, 3), (3.0, 1), (3.5, 4)];
+const BARS: u64 = 4;
+/// Shortest time to load the crown, in seconds.
+const LOAD: f32 = 1.6;
+/// Seconds a lance is seen.
+const LANCE_SECONDS: f32 = 1.5;
 /// Longest step ahead of that place.
 const STRIDE: f32 = 25.0;
 
@@ -61,9 +75,23 @@ pub struct CreatureConfig {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mood {
+    /// Comes out of the sea, once.
+    Rising,
     Waiting,
     Walking,
     Crying,
+    /// Loads its crown, then throws lances across the sky.
+    Lancing,
+}
+
+/// Beam of light thrown by a horn.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lance {
+    /// 0 to 5.
+    pub horn: u8,
+    pub start_tick: u64,
+    /// Unit vector.
+    pub towards: Vec3,
 }
 
 /// One sole, on the ground or on its way between two places.
@@ -93,7 +121,7 @@ impl Foot {
     }
 }
 
-/// State of the creature, as seen from outside. It is absent before the third act.
+/// State of the creature, as seen from outside. It is absent until it rises, in the third act.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Creature {
     /// Middle of the body, seen from above.
@@ -106,6 +134,10 @@ pub struct Creature {
     pub since_tick: u64,
     pub until_tick: u64,
     pub feet: [Foot; 4],
+    /// Tick of the first lance of the volley, while [`Mood::Lancing`].
+    pub volley_tick: u64,
+    /// Those still seen, oldest first.
+    pub lances: Vec<Lance>,
     goal: u8,
     next_step: u64,
 }
@@ -115,8 +147,16 @@ fn turned(v: Vec2, yaw: f32) -> Vec2 {
     Vec2::new(v.x * cos + v.y * sin, -v.x * sin + v.y * cos)
 }
 
-fn ticks(seconds: f32) -> u64 {
-    (seconds * TICK_RATE as f32) as u64
+/// Ticks from one beat to another, rounded once only: no drift, however long the music plays.
+fn beat_tick(drop: u64, beats: f64) -> u64 {
+    drop + (beats * 60.0 / f64::from(BPM) * f64::from(TICK_RATE)).round() as u64
+}
+
+/// First beat of the first bar that begins at `tick` or later.
+fn next_bar(drop: u64, tick: u64) -> u64 {
+    let bar = 4.0 * 60.0 / f64::from(BPM) * f64::from(TICK_RATE);
+    let count = (tick.saturating_sub(drop) as f64 / bar).ceil();
+    beat_tick(drop, count * 4.0)
 }
 
 fn bearing(d: Vec2) -> f32 {
@@ -146,10 +186,32 @@ impl Creature {
             since_tick: tick,
             until_tick: tick + ticks(5.0),
             feet,
+            volley_tick: 0,
+            lances: Vec::new(),
             goal: 0,
             spin: 0.0,
             next_step: tick,
         }
+    }
+
+    /// Still under the sea, about to come out.
+    pub(crate) fn rising(bay: &Bay, tick: u64, length: u64) -> Self {
+        let mut creature = Self::new(bay, tick);
+        creature.mood = Mood::Rising;
+        creature.until_tick = tick + length;
+        creature
+    }
+
+    /// How far it is under its place, in metres: 0 once it stands.
+    pub fn sunk(&self, tick: f64) -> f32 {
+        if self.mood != Mood::Rising {
+            return 0.0;
+        }
+        let length = (self.until_tick - self.since_tick).max(1) as f64;
+        let t = ((tick - self.since_tick as f64) / length).clamp(0.0, 1.0) as f32;
+        // The horns first, slowly; then the mass, that never seems to end.
+        let up = 0.30 * t + 0.70 * t * t * (3.0 - 2.0 * t);
+        CROUCH * (1.0 - up)
     }
 
     fn enter(&mut self, mood: Mood, tick: u64, seconds: f32) {
@@ -167,11 +229,12 @@ impl Creature {
         &mut self,
         config: &CreatureConfig,
         random: &mut SimRng,
+        drop: Option<u64>,
         tick: u64,
     ) -> Option<SimEvent> {
         let goal = ROUND[usize::from(self.goal) % ROUND.len()];
         match self.mood {
-            Mood::Waiting if tick >= self.until_tick && self.is_settled(tick) => {
+            Mood::Waiting | Mood::Rising if tick >= self.until_tick && self.is_settled(tick) => {
                 self.enter(Mood::Crying, tick, config.cry_seconds);
                 return Some(SimEvent::CriedOut(Vec3::new(
                     self.position.x,
@@ -179,7 +242,39 @@ impl Creature {
                     self.position.y,
                 )));
             }
-            Mood::Crying if tick >= self.until_tick => self.enter(Mood::Walking, tick, 0.0),
+            Mood::Crying if tick >= self.until_tick => match drop {
+                Some(drop) => {
+                    self.enter(Mood::Lancing, tick, 0.0);
+                    self.volley_tick = next_bar(drop, tick + ticks(LOAD));
+                    let bars = (4 * BARS) as f64;
+                    self.until_tick = beat_tick(self.volley_tick, bars);
+                }
+                None => self.enter(Mood::Walking, tick, 0.0),
+            },
+            Mood::Lancing if tick >= self.until_tick => self.enter(Mood::Walking, tick, 0.0),
+            Mood::Lancing if tick >= self.volley_tick => {
+                let horn = (0..BARS).find_map(|bar| {
+                    PATTERN.iter().find_map(|(beat, horn)| {
+                        let beats = (4 * bar) as f64 + f64::from(*beat);
+                        (beat_tick(self.volley_tick, beats) == tick).then_some(*horn)
+                    })
+                })?;
+                // Over the bay and the town, wider on the side of the horn.
+                let side = (f32::from(horn) - 2.5) / 2.5;
+                let towards = Vec3::new(
+                    side * 0.75 + random.range(-0.16, 0.16),
+                    random.range(0.16, 0.42),
+                    -1.0,
+                );
+                let flat = turned(Vec2::new(towards.x, towards.z), self.yaw);
+                let towards = Vec3::new(flat.x, towards.y, flat.y).normalize();
+                self.lances.push(Lance {
+                    horn,
+                    start_tick: tick,
+                    towards,
+                });
+                return Some(SimEvent::Lanced { horn, towards });
+            }
             Mood::Walking if self.position.distance(goal) < 4.0 => {
                 self.goal = (self.goal + 1) % ROUND.len() as u8;
                 let (short, long) = config.rest;
@@ -208,7 +303,7 @@ impl Creature {
                 (heading, config.speed * ahead * ahead)
             }
             Mood::Waiting => (bearing(SIGHT - self.position), 0.0),
-            Mood::Crying => (self.yaw, 0.0),
+            Mood::Crying | Mood::Rising | Mood::Lancing => (self.yaw, 0.0),
         };
         // The body waits for a foot left too far behind.
         let stretch = (0..4)
@@ -270,6 +365,7 @@ impl Creature {
 pub(crate) fn live(
     tick: Res<Tick>,
     config: Res<SimConfig>,
+    story: Res<Story>,
     bay: Res<Bay>,
     creature: Option<ResMut<Creature>>,
     mut random: ResMut<SimRng>,
@@ -280,9 +376,26 @@ pub(crate) fn live(
     let Some(mut creature) = creature else { return };
     let rules = &config.creature;
     let tick = tick.0;
-    events.0.extend(creature.think(rules, &mut random, tick));
+    let event = creature.think(rules, &mut random, story.drop_tick, tick);
+    events.0.extend(event);
+    creature
+        .lances
+        .retain(|lance| tick < lance.start_tick + ticks(LANCE_SECONDS));
     creature.advance(rules);
     creature.step(rules, &bay, tick);
+
+    if creature.mood == Mood::Rising {
+        // The sea it pushes aside carries boats away.
+        for mut boat in &mut boats {
+            let d = boat.flat() - creature.position;
+            let gap = BODY + 8.0 - d.length();
+            if gap > 0.0 {
+                let push = d.normalize_or(Vec2::Y) * (gap * 0.05).min(0.4);
+                boat.position += Vec3::new(push.x, 0.0, push.y);
+            }
+        }
+        return;
+    }
 
     for (index, foot) in creature.feet.iter().enumerate() {
         if foot.end_tick == tick && foot.lift > 0.0 {

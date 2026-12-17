@@ -506,6 +506,10 @@ fn show_offer(
         .filter(|player| player.rod.is_idle() || player.rod.float().is_some())
         .and_then(|player| player.offer)
         .filter(|_| !page.open)
+        // No words while it rises.
+        .filter(|_| {
+            view.current.act.act != sim::Act::Emergence || view.current.story.drop_tick.is_some()
+        })
         // Walking is enough to get up: no need to repeat it all along.
         .filter(|offer| player.is_some_and(|p| *offer != Offer::Stand || p.rod.is_idle()));
     for mut node in &mut boxes {
@@ -546,6 +550,13 @@ fn show_message(
     });
     let hint = || -> Option<(Option<Action>, &String)> {
         let player = player?;
+        // Later, the world speaks for itself.
+        let calm = view.current.act.act == sim::Act::Calm;
+        match player.rod {
+            Rod::Fighting(_) => {}
+            _ if !calm => return None,
+            _ => {}
+        }
         match player.rod {
             Rod::Idle if memory.cast < LEARNT => {
                 // Only where there is water to cast to.

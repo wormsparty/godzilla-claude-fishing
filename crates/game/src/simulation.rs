@@ -60,6 +60,18 @@ impl View {
         })
     }
 
+    /// Seconds since the beginning of the act.
+    pub fn act_seconds(&self) -> f32 {
+        let ticks = self.current.tick - self.current.act.since_tick;
+        ticks as f32 / TICK_RATE as f32
+    }
+
+    /// Between the line that is taken and the creature that rises.
+    pub fn is_hushed(&self) -> bool {
+        let story = &self.current.story;
+        story.hush_tick.is_some() && story.rise_tick.is_none()
+    }
+
     /// The sea at the same instant as [`View::player`] and [`View::boat`].
     pub fn sea(&self, fraction: f32) -> SeaFrame {
         let tick = self.previous.tick as f64
@@ -111,7 +123,6 @@ fn start(
     playback: Option<Res<Playback>>,
     mut local: ResMut<LocalPlayer>,
     mut time: ResMut<Time<Virtual>>,
-    mut events: MessageWriter<Happened>,
 ) {
     let setup = playback.as_ref().map_or_else(
         || SimSetup {
@@ -129,9 +140,8 @@ fn start(
             if let Some(command) = commands.iter().find(|c| c.player == local.id) {
                 local.command = *command;
             }
-            // Palettes follow the acts; the rest is past.
-            let acts = |event: &SimEvent| matches!(event, SimEvent::ActStarted(_));
-            events.write_batch(sim.step(&commands).into_iter().filter(acts).map(Happened));
+            // Nobody saw it happen: the presentation starts from the state alone.
+            sim.step(&commands);
         }
     }
     let snapshot = sim.snapshot();

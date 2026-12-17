@@ -3,7 +3,7 @@ use render_ink::{InkComposite, ink_camera};
 use sim::Rod;
 
 use crate::{
-    GameState,
+    GameState, board,
     creature::Tremor,
     input::LocalPlayer,
     options::Options,
@@ -87,6 +87,14 @@ fn place(
     let Ok((mut transform, mut projection)) = camera.single_mut() else {
         return;
     };
+    if let Some(board) = options.board {
+        let field;
+        (*transform, field) = board::framing(board);
+        if let Projection::Perspective(perspective) = &mut *projection {
+            perspective.fov = field;
+        }
+        return;
+    }
     if let Some(number) = options.view {
         let (eye, target) = VIEWS[number % VIEWS.len()];
         let turn = Quat::from_rotation_y((options.orbit * time.elapsed_secs()).to_radians());
@@ -98,6 +106,13 @@ fn place(
     let Some(player) = view.player(usize::from(local.id.0), fraction) else {
         return;
     };
+    if let Some(degrees) = options.near {
+        let target = player.position + Vec3::Y * 0.95;
+        let turn = Quat::from_rotation_y(player.yaw + degrees.to_radians());
+        *transform = Transform::from_translation(target + turn * Vec3::new(0.0, 0.35, -2.9))
+            .looking_at(target, Vec3::Y);
+        return;
+    }
     let aboard = player.aboard.is_some();
     let showing = matches!(player.rod, Rod::Showing { .. });
     let wanted = match (showing, aboard) {
@@ -121,7 +136,7 @@ fn place(
 
     let aim = match player.rod {
         Rod::Charging { .. } | Rod::Flying { .. } => 1.0,
-        Rod::Waiting { .. } | Rod::Fighting(_) => 0.6,
+        Rod::Waiting { .. } | Rod::Fighting(_) | Rod::Snagged { .. } => 0.6,
         _ => 0.0,
     };
     smooth.aim += (aim - smooth.aim) * (5.0 * dt).min(1.0);

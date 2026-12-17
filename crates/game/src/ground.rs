@@ -230,10 +230,11 @@ pub fn move_sea(
         let frame = view.sea(fixed.overstep_fraction());
         let mut sea = sea_uniform(&frame, style.drawing_clock(&time));
         // While one fishes, what is dark in the water is a fish.
-        sea.shelter.w = if view.current.act.act == sim::Act::Calm {
-            0.0
-        } else {
-            1.0
+        sea.shelter.w = match view.current.act.act {
+            sim::Act::Calm => 0.0,
+            // Once they have fled, the water darkens.
+            sim::Act::Omens => ((view.act_seconds() - 30.0) / 28.0).clamp(0.0, 1.0),
+            _ => 1.0,
         };
         material.sea = sea;
     }

@@ -2,8 +2,11 @@
 
 use std::f32::consts::TAU;
 
-use crate::sound::{
-    Random, Stereo, add, band, draw, hertz, high, low, shape, silence, strike, string,
+use crate::{
+    sound::{
+        Random, Stereo, add, band, draw, hertz, high, low, shape, silence, strike, string, tine,
+    },
+    theme::{BARS, BEATS_PER_BAR, CALM_BPM, CHORDS, MAJOR, MELODY, note},
 };
 
 /// Small loudspeaker, tired batteries, distant transmitter.
@@ -210,4 +213,68 @@ pub fn tuning() -> Stereo {
     let click = shape(random.noise(0.03), strike(0.001, 0.004));
     add(&mut out, 0.0, &click, 1.5);
     Stereo::mono(shape(low(&out, 3200.0), |t| ((0.7 - t) / 0.25).min(1.0))).level(0.5)
+}
+
+/// The calm theme, as the radio receives it when something else begins to speak. Lasts 100 s:
+/// intact at first, then slower, out of tune, torn.
+pub fn omen() -> Stereo {
+    const BEAT: f32 = 60.0 / CALM_BPM;
+    const LENGTH: f32 = 100.0;
+    let mut random = Random::new(27);
+    // The theme, twice: the second time is never heard whole.
+    let mut theme = silence(1.0);
+    let whole = (BARS * BEATS_PER_BAR) as f32 * BEAT;
+    for start in [0.0, whole] {
+        for (beat, length, degree) in MELODY {
+            let sound = tine(note(&MAJOR, degree) as f32, length * BEAT, 0.6);
+            add(&mut theme, start + beat * BEAT, &sound, 0.6);
+        }
+        for (bar, root) in CHORDS.into_iter().enumerate() {
+            let root = if root > 3 { root - 7 } else { root };
+            for (i, step) in [0, 4, 7, 9].into_iter().enumerate() {
+                let at = start + (bar * BEATS_PER_BAR + i) as f32 * BEAT;
+                let sound = string(note(&MAJOR, root + step + 7) as f32, 1.6, 0.6);
+                add(&mut theme, at, &sound, 0.35);
+            }
+        }
+    }
+    let wrong = |t: f32| (t / LENGTH).clamp(0.0, 1.0);
+    let mut read = 0.0f64;
+    let mut warped = draw(LENGTH, |t| {
+        let w = wrong(t);
+        let wow = (TAU * 0.7 * t).sin() + 0.5 * (TAU * 2.9 * t + 1.0).sin();
+        let speed = 1.0 - 0.42 * w * w + 0.07 * w * wow;
+        read += f64::from(speed);
+        let (index, part) = (read as usize, read.fract() as f32);
+        let at = |i: usize| theme.get(i).copied().unwrap_or(0.0);
+        at(index) + (at(index + 1) - at(index)) * part
+    });
+    // Holes, more and more often, then bursts of static.
+    let mut at = 14.0;
+    while at < LENGTH - 2.0 {
+        let hole = random.range(0.08, 0.2 + 0.9 * wrong(at));
+        let first = crate::sound::samples(at);
+        let last = crate::sound::samples(at + hole).min(warped.len());
+        for sample in &mut warped[first..last] {
+            *sample *= 0.08;
+        }
+        let burst = band(&random.noise(hole), random.range(900.0, 2600.0), 0.8);
+        let gain = 0.5 + 1.1 * wrong(at);
+        add(
+            &mut warped,
+            at,
+            &shape(burst, strike(0.004, hole * 0.6)),
+            gain,
+        );
+        at += random.range(1.0, 7.0 - 5.4 * wrong(at));
+    }
+    // Under the music, a slow pulse that does not belong to it.
+    let pulse = draw(LENGTH, |t| {
+        let w = ((t - 30.0) / 50.0).clamp(0.0, 1.0);
+        let beat = (0.5 + 0.5 * (TAU * 0.45 * t).sin()).powi(6);
+        w * beat * (TAU * 410.0 * t + 3.0 * (TAU * 31.0 * t).sin()).sin()
+    });
+    add(&mut warped, 0.0, &pulse, 0.35);
+    warped.truncate(crate::sound::samples(LENGTH));
+    received(&warped, 0.2, 28)
 }

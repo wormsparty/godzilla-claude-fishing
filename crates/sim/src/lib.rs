@@ -15,6 +15,7 @@ mod player;
 mod replay;
 mod rng;
 mod sea;
+mod story;
 mod world;
 
 pub use act::{Act, ActState};
@@ -24,13 +25,14 @@ pub use command::{Buttons, PlayerCommand, PlayerId};
 pub use config::{
     BoatConfig, FishingConfig, PlayerConfig, SeaConfig, SimConfig, SpeciesConfig, WaveConfig,
 };
-pub use creature::{Creature, CreatureConfig, Foot, Mood, STANCE};
+pub use creature::{BPM, Creature, CreatureConfig, Foot, Lance, Mood, STANCE};
 pub use event::SimEvent;
-pub use fishing::{Catch, Fight, Lure, Rod, Shoal, Species, aim, glow};
+pub use fishing::{Catch, Fight, Lure, Rod, Shoal, Species, aim};
 pub use player::{Aboard, Offer, STATIONS};
 pub use replay::{Replay, ReplayRecorder};
 pub use rng::SimRng;
 pub use sea::{MAX_SHOCKS, MAX_WAVES, SeaFrame, SeaState, Shock};
+pub use story::{Glow, Story, StoryConfig, glow};
 pub use world::{BoatState, PlayerState, Sim, SimSetup, Snapshot};
 
 /// Simulation steps per second.

@@ -5,12 +5,14 @@ N'essaye pas de builder la variante WASM, ce sera fait par la CI.
 Jeu 3D en Rust. On pêche tranquillement dans une baie. Puis quelque chose de colossal remonte du fond.
 
 Ce fichier est à la fois la vision, le plan d'implémentation et les consignes pour l'agent qui code.
-**État (2026-12-17) : M0 et M1 terminés, M2, M3 et M4 codés.**
+**État (2026-12-17) : M0, M1 et M4 terminés, M2, M3 et M5 codés.**
 - Palettes validées par l'utilisateur : Calme, Présages, et Danger en variante C (rose clair).
 - M2 : baie, ponton, port, ville, digue, phare, personnage, caméra, barque et vagues en place ; tour de la baie à pied et en barque vérifié par les tests de `sim`.
 - M3 : pêche complète, 8 espèces, carnet, radio, café, banc, musique calme, bruitages, interface. Boucle vérifiée par un pêcheur simulé (`sim/tests/fishing.rs`).
-- M4 : monstre généré par `tools/forge`, marche, cri, attente, sons. Visible avec `--act 3` (web : `?act=3`). Version web de M3 publiée par la CI et vérifiée (WebGL2 et WebGPU, 60 images/s).
-- **Prochaine étape :** faire valider le monstre par l'utilisateur (silhouette, échelle depuis le ponton, **et les sons, que l'agent ne peut pas écouter**), vérifier M4 dans la version web construite par la CI, puis M5 (bascule).
+- M4 : monstre et sons **validés par l'utilisateur** le 2026-12-17 ; version web publiée par la CI et vérifiée (WebGL2 et WebGPU).
+- M5 : présages, émergence, silence, fondu des couleurs, musique de danger et lances s'enchaînent depuis l'acte 1, sans chargement. Vérifié par un pêcheur simulé (`sim/tests/story.rs`), par captures, et par l'enregistrement du son d'une partie.
+- **Prochaine étape :** faire valider M5 par l'utilisateur (deuxième essai : fondu vers le rose, musique recomposée, pas discrets ; **l'agent ne peut pas écouter les sons**), vérifier M5 dans la version web construite par la CI, puis M6 (dévastation).
+- **Nouveau héros dans le jeu** (demandé par l'utilisateur, silhouette acceptée le 2026-12-17, « on affinera plus tard ») : modèle généré par `tools/forge/src/angler.rs`, animé par `game/src/figure.rs`. Mouvements à faire essayer à l'utilisateur.
 - Dépôt git local, branche `main`. Ne committer que sur demande.
 
 ---
@@ -83,7 +85,7 @@ Principes retenus de la référence : encre dominante, hachures qui suivent le v
 | Présages | `#141726` | `#4A4A6A` | `#A79BB5` | `#EFD9C0` |
 | Danger | `#0B090C` | `#7A1F4B` | `#FF86B4` | `#FFF1F4` |
 
-Au réveil, le ciel ne fait pas un fondu : une **onde de couleur** part du monstre et balaie le ciel en 2 s, sur le premier temps de la musique.
+Au réveil, les couleurs **glissent en fondu** vers le rose pendant le cri, et finissent sur le premier temps de la musique. (L'onde nette prévue au départ a été écartée par l'utilisateur après essai.)
 
 **Rendu, dans l'ordre :**
 1. Éclairage quantifié en 3 tons, converti en couleurs de palette (aucune couleur hors palette).
@@ -165,10 +167,10 @@ Prédécoupés par `forge` en étages et morceaux. Intact = un seul maillage. É
 Tout est original, composé dans `tools/music`.
 
 - **Calme :** 72 BPM, guitare feutrée, piano électrique, clapot. 3 pistes superposées selon l'activité.
-- **Danger :** synthwave à 108 BPM, mineur. Basse en arpège, caisse claire à grande réverbération, nappes, lead. Pistes activées selon l'intensité : base, batterie, arpège, lead, chœurs.
+- **Danger :** grave et menaçant, jamais entraînant. 108 BPM ressentis à moitié, basse énorme et grondante qui ne bouge presque pas, peaux et métal, pulsation, cuivres, chœur. Pas d'arpège ni de grosse caisse à chaque temps.
 - **Transition :** la radio déforme le thème calme, silence de 3 s, cri, puis entrée de la basse sur un temps fort. Le thème danger **reprend la mélodie du thème calme**.
 - Une horloge musicale expose mesure et temps : ciel, lances et explosions s'y calent. Les attaques s'alignent sur le temps, jamais au détriment de la réaction du joueur.
-- Les sons lointains arrivent en retard (343 m/s). C'est un des meilleurs indices d'échelle.
+- Les sons lointains arrivent en retard (343 m/s). C'est un des meilleurs indices d'échelle. Exception : le cri, calé sur l'ouverture de la gueule.
 
 ## 8. Jalons
 
@@ -189,7 +191,7 @@ Chaque jalon se termine par : critères remplis, tests verts, build natif **et**
 **M4, monstre.** `forge`, maillage, squelette, marche, cri, état d'attente.
 → Silhouette identifiable en aplat noir ; impression d'échelle depuis le ponton. Validation de l'utilisateur.
 
-**M5, bascule.** Présages, émergence, onde de couleur, transition musicale, lances dans le ciel.
+**M5, bascule.** Présages, émergence, fondu des couleurs, transition musicale, lances dans le ciel.
 → Enchaînement continu de l'acte 1 à 3, sans coupure ni chargement. **C'est la démo à montrer.**
 
 **M6, dévastation.** Ondes de choc, vagues géantes, effondrements, metteur en scène, points de passage.
@@ -235,8 +237,13 @@ cargo run -p sim --example outing -- captures/outing.ron          # replay : pon
 cargo run -p sim --example fishing -- captures/fishing.ron 3 4    # replay : banc, radio, café, pêche (minutes, graine, `boat`)
 cargo run -p game -- --replay captures/fishing.ron --from 4000 --shot out.png --shot-tick 4100   # capture sans relire tout le replay
 cargo run --release -p music                        # recompose assets/audio (demande ffmpeg)
-cargo run --release -p forge -- captures/forge.png  # refait assets/models, avec une planche de silhouettes
-cargo run -p game -- --act 3 --view 10 --shot-tick 480 --shot out.png   # le monstre crie (vues 9 à 12)
+cargo run --release -p forge -- captures         # refait assets/models, avec des planches de silhouettes
+cargo run -p game -- --board sheet --size 2560x880 --shot captures/hero.png --shot-tick 30   # planche du héros (sheet, close, play)
+cargo run -p game -- --replay captures/fishing.ron --from 3900 --near 50 --shot out.png --shot-tick 4000   # gros plan du joueur (0 de face, 90 sa gauche, 180 de dos)
+cargo run -p sim --example moments -- captures/fishing.ron   # ticks où le joueur change d'activité
+cargo run -p game -- --act 3                        # émergence après 10 s, bascule après 30 s
+cargo run -p game -- --act 4 --view 10 --shot-tick 480 --shot out.png   # le monstre déjà debout (vues 9 à 12)
+cargo run -p sim --example story -- captures/story.ron 1   # replay des actes 1 à 3 ; affiche le tick des moments forts
 WGPU_SETTINGS_PRIO=webgl2 cargo run -p game -- ...  # rendu natif avec les limites de WebGL2
 tools/web_check/run.sh dist/web "?view=3" captures/web.png 8     # essai dans Firefox sans fenêtre
 web/build.sh                                        # version web finale, WebGPU + WebGL2, dans dist/web
@@ -319,7 +326,37 @@ Prises pendant M4 (2026-12-17) :
 - **Chair en champs de distance, basalte, bois, dents et épave en polygones** : les arêtes franches donnent les traits. Un modèle d'artiste doit garder les noms d'os de `forge/src/rig.rs`, les noms de matériaux (`hide`, `basalt`, `horn`, `glow`, `wreck`), des os sans rotation au repos, et l'attribut `_FLOW`.
 - **Il échappe à la brume** (`InkMaterial::looming`) : chair noire, arêtes claires, et seuls ses pieds s'effacent au loin. Avec la brume normale, il prenait la couleur des nuages. `shine` fait briller une surface par elle-même.
 - **Seules les mains lèvent des vagues** ; la mer en retient 8 (`MAX_SHOCKS`) au lieu de 4, pour qu'aucune ne disparaisse à vue.
-- **Sons lointains en retard** (343 m/s) : pas et cri seulement, dans `audio.rs`. La secousse de la caméra arrive avant le son du pas.
+- **Sons lointains en retard** (343 m/s) : les pas, dans `audio.rs` (plus le cri : en retard sur la gueule, l'utilisateur y voyait un défaut). La secousse de la caméra arrive avant le son du pas.
 - **Les replays antérieurs à M4 ne se lisent plus** (configuration et état changés).
 
 Mesures de M4 : 2,5 à 4 ms par image en 1440p sur la RTX 4060 Ti ; modèle de 3,1 Mo (2 Mo compressé), 99 000 triangles, 50 os ; image identique au pixel près avec les limites de WebGL2. Version web de M4 non construite ni essayée.
+Version web de M4, mesurée ensuite dans Firefox sans fenêtre en 720p : 52 images/s (WebGPU) et 61 (WebGL2) ; 8,5 et 9,2 Mo de wasm compressé.
+
+Prises pendant M5 (2026-12-17) :
+- **L'histoire est dans `sim/src/story.rs`**, durées dans `sim.ron` (`story`). L'acte 2 attend la fin d'un combat ; l'acte 3 ne finit pas avant M6, le monstre fait sa ronde en attendant.
+- **La ligne se tend si elle est à l'eau, sinon l'émergence a lieu quand même** : on peut être en barque ou en promenade.
+- **La lueur grossit, passe devant le ponton et part au large**, là où le monstre se lèvera ; les bancs la suivent. C'est le seul indice du leurre. Elle éclaire par elle-même, sinon la brume l'effaçait.
+- **Le fondu vers le rose part avec le cri** et dure `drop_after` (5,6 s), pour finir sur le premier temps de la basse (`Unleashed`) : le monstre se lève dans les couleurs des présages.
+- **Les lances sont tirées sur la grille musicale** (`sim::BPM` = 108, mesures 2 à 6) et ne font que traverser le ciel ; elles frapperont à M6. Leur bruit arrive en retard, sur la double croche suivante.
+- **Les pistes du danger sont calées sur le tick de la bascule**, et recalées si elles dérivent de plus de 0,15 s. Au-delà de la fin d'un replay, la simulation s'arrête et la musique bégaie : c'est normal.
+- **La vague de l'émergence passe par-dessus le ponton** sans emporter le personnage ; les conséquences sont pour M6.
+- **Aucune indication à l'écran pendant l'émergence.**
+- **`--act 3` commence à l'émergence** ; le monstre déjà debout est à `--act 4`.
+- **Les replays antérieurs à M5 ne se lisent plus.**
+
+Mesures de M5 : 2,3 à 3,1 ms par image en 1440p sur la RTX 4060 Ti à l'acte 1, 3 à 5,5 ms pendant l'acte 3 ; aucun à-coup à l'apparition ni à la bascule ; `assets/audio` pèse 6,8 Mo. Le rendu avec les limites de WebGL2 a été regardé en natif ; version web non construite ni essayée.
+
+Après le premier essai de M5 par l'utilisateur (2026-12-17) :
+- **Fondu à la place de l'onde.** Les nuages se fondent aussi : le dessin d'orage transparaît peu à peu sous celui du beau temps (`composite.wesl`). L'onde reste dans `render_ink`, pour les essais seulement (Maj + 1, 2, 3).
+- **Musique de danger recomposée**, la première était trop joyeuse : pédale de ré grave, seconde mineure et triton, aucune tierce majeure appuyée. La mélodie de la pêche y est deux fois plus lente et deux octaves plus bas, aux cuivres. Garder du grondement au-dessus de 250 Hz, sinon rien ne reste sur de petites enceintes.
+- **Pas du personnage presque inaudibles** : un frottement sourd, sans hauteur ni clic.
+
+Prises pour le nouveau héros (2026-12-17) :
+- **Chaque pièce a son matériau, nommé `matière:pièce`, et son propre contour** : c'est ce qui dessine les coutures et les rabats. Mieux que du relief, trop fin pour le maillage.
+- **`game/src/angler.rs` pose le corps à partir d'intentions** (bassin, poignets, chevilles, direction des doigts), os par os, par IK. `rigged.rs` charge les deux modèles.
+- **Le manteau a six pans** ; assis, ceux de derrière se froncent au lieu de traverser le siège.
+- **Visage toujours dans l'ombre de la capuche**, col roulé jusqu'au menton.
+- **`game/src/figure.rs` décide des gestes** à partir de l'état de la simulation : marche et course (les pieds ne glissent pas, un test le vérifie), assis, lancer, moulinet, combat, ligne bloquée, café, barre, prise. Chaque main a une tâche (`Task`) et passe de l'une à l'autre en fondu. La canne est placée d'abord (`tackle.rs`), les mains vont la chercher : garder les poignées à portée de bras, sinon elles la lâchent.
+- **Réactions sobres :** le regard suit le bouchon, les oiseaux qui partent, puis le monstre ; appuis élargis quand la vague passe sur le ponton ou que la ligne tire. Aucun geste de panique.
+- **Les pans du manteau suivent la cuisse depuis la hanche**, pas depuis leur attache, sinon le genou passe à travers. Vent et retard du tissu : `Posture::cloth`.
+- 77 000 triangles et 33 os : à alléger encore avant la coop à 4.

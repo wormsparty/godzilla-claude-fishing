@@ -40,7 +40,7 @@ pub const VIEWS: [(Vec3, Vec3); 13] = [
     (Vec3::new(-74.5, 2.6, 68.0), Vec3::new(-81.5, 0.5, 63.5)),
     // The glow, at the beginning of a game.
     (Vec3::new(-60.0, 3.5, 12.0), Vec3::new(-40.0, 0.0, -9.0)),
-    // The creature at its first place, in the third act: from the end of the pier,
+    // The creature at its first place, from the fourth act on: from the end of the pier,
     (Vec3::new(-84.0, 3.6, 56.0), Vec3::new(-8.0, 52.0, -470.0)),
     // from a boat beyond the breakwater,
     (Vec3::new(-20.0, 2.2, -290.0), Vec3::new(38.0, 62.0, -470.0)),
@@ -54,7 +54,7 @@ pub const VIEWS: [(Vec3, Vec3); 13] = [
 ];
 
 /// Where the colour wave starts: far out at sea, where the creature will rise.
-pub const WAVE_ORIGIN: Vec3 = Vec3::new(DEEP.x, 20.0, DEEP.z);
+pub const WAVE_ORIGIN: Vec3 = Vec3::new(DEEP.x, 90.0, DEEP.z);
 
 /// Outline tag of the sea, and of what is drawn on it without an outline.
 pub const SEA_TAG: u32 = 1;
@@ -74,15 +74,19 @@ impl Plugin for ScenePlugin {
             .insert_resource(Obstacles(Bay::new()))
             .add_systems(
                 OnEnter(GameState::Playing),
-                (light, ground::spawn_sea, spawn.after(SimulationStart)),
+                (
+                    light,
+                    ground::spawn_sea,
+                    (spawn, figure::spawn).after(SimulationStart),
+                ),
             )
             .add_systems(
                 Update,
                 (
                     boat::place,
                     boat::draw_wakes,
-                    figure::animate,
                     tackle::pose,
+                    figure::animate,
                     tackle::draw,
                     water::live,
                     water::draw,
@@ -184,6 +188,8 @@ pub struct Paints {
     white: Handle<InkMaterial>,
     /// Solid ink.
     pub black: Handle<InkMaterial>,
+    /// Shines by itself.
+    pub lit: Handle<InkMaterial>,
 }
 
 fn spawn(
@@ -194,6 +200,9 @@ fn spawn(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<InkMaterial>>,
 ) {
+    let mut lit = strokes.solid(1.0, 0.0);
+    lit.shine(1.0);
+    let lit = materials.add(lit);
     let mut paint = |brightness, hatch| materials.add(strokes.solid(brightness, hatch));
     let paints = Paints {
         plain: paint(1.0, 1.0),
@@ -203,6 +212,7 @@ fn spawn(
         dark: paint(0.3, 0.7),
         white: paint(8.0, 0.0),
         black: paint(0.0, 0.0),
+        lit,
     };
     let bay = &obstacles.0;
     let mut stage = Stage {
@@ -222,19 +232,13 @@ fn spawn(
         .insert(NotShadowCaster);
     draw_backdrop(&mut stage, &paints, bay);
 
-    let cloth = figure::Cloth {
-        coat: paints.glass.clone(),
-        trousers: paints.dark.clone(),
-        // In the shade of the hood.
-        skin: paints.medium.clone(),
-    };
     for index in 0..view.current.players.len() {
-        figure::spawn(&mut stage, &cloth, index);
         tackle::spawn(&mut stage, &paints, index);
     }
     water::spawn(&mut stage, &paints);
     birds::spawn(&mut stage, &paints);
     creature::spawn_foam(&mut stage, &paints.white);
+    stage.sheet(&paints.lit, None).insert(creature::Beams);
     furniture::spawn(&mut stage, &paints, &bay.comforts);
     for state in &view.current.boats {
         boat::spawn(

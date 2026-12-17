@@ -3,34 +3,21 @@
 //! Every bone is placed here, in world space: limbs reach for the feet of the simulation, the rest
 //! breathes, sways and cries out. Like a drawing, it changes a few times per second only.
 
-use std::{
-    collections::HashMap,
-    f32::consts::{PI, TAU},
-};
+use std::f32::consts::{PI, TAU};
 
-use bevy::{
-    camera::visibility::NoFrustumCulling,
-    gltf::{Gltf, GltfMesh, GltfNode, GltfSkin},
-    light::NotShadowCaster,
-    math::Affine3A,
-    mesh::{
-        MeshTag,
-        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
-    },
-    prelude::*,
-};
+use bevy::{light::NotShadowCaster, mesh::MeshTag, prelude::*};
 use render_ink::{InkMaterial, InkStrokes, InkStyle};
-use sim::{Creature, Mood, STANCE, SeaFrame, SimEvent, SimRng, TICK_RATE, TICK_SECONDS};
+use sim::{Creature, Lance, Mood, STANCE, SeaFrame, SimEvent, SimRng, TICK_RATE, TICK_SECONDS};
 
 use crate::{
     GameState,
     camera::CameraSystems,
+    rigged::{Models, Workshop},
     scene::{SceneSystems, Stage},
     shapes::{Shape, redraw},
     simulation::{Happened, View},
 };
 
-const FILE: &str = "models/thalgrun.glb";
 /// Outline tag of the whole body: its parts are told apart by their relief.
 const TAG: u32 = 9001;
 /// Hands, then feet: names of their bones.
@@ -46,17 +33,6 @@ const GIRTH: [f32; 4] = [21.0, 21.0, 11.0, 11.0];
 const BURST: (f32, f32) = (1.3, 6.2);
 /// Speed of the tremor in the ground, in m/s.
 const TREMOR_SPEED: f32 = 900.0;
-
-/// Loaded before the game starts, so that nothing interrupts it later.
-#[derive(Resource)]
-pub struct Model(Handle<Gltf>);
-
-impl Model {
-    /// A missing model is reported, and the game starts without it.
-    pub fn is_ready(&self, assets: &AssetServer) -> bool {
-        assets.is_loaded_with_dependencies(&self.0) || assets.load_state(&self.0).is_failed()
-    }
-}
 
 /// Shakes the camera, in radians.
 #[derive(Resource, Default)]
@@ -105,7 +81,14 @@ pub struct Rig {
 #[derive(Component)]
 pub struct Foam {
     splashes: Vec<(Vec2, f32)>,
+    /// Seconds before the sea bursts again, while it rises.
+    until_burst: f32,
+    random: SimRng,
 }
+
+/// Lances of light, and the sparks at the tips of the horns.
+#[derive(Component)]
+pub struct Beams;
 
 pub struct CreaturePlugin;
 
@@ -113,14 +96,8 @@ impl Plugin for CreaturePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Tremor>()
             .add_systems(
-                Startup,
-                |mut commands: Commands, assets: Res<AssetServer>| {
-                    commands.insert_resource(Model(assets.load(FILE)));
-                },
-            )
-            .add_systems(
                 Update,
-                (assemble, pose, foam)
+                (assemble, pose, shoot, foam)
                     .chain()
                     .after(SceneSystems)
                     .run_if(in_state(GameState::Playing)),
@@ -137,127 +114,64 @@ impl Plugin for CreaturePlugin {
 pub fn spawn_foam(stage: &mut Stage, white: &Handle<InkMaterial>) {
     stage.sheet(white, None).insert(Foam {
         splashes: Vec::new(),
+        until_burst: 0.0,
+        random: SimRng::new(83),
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 fn assemble(
     mut commands: Commands,
     view: Res<View>,
-    model: Res<Model>,
+    models: Res<Models>,
+    workshop: Workshop,
     strokes: Res<InkStrokes>,
     rigs: Query<(), With<Rig>>,
-    files: Res<Assets<Gltf>>,
-    nodes: Res<Assets<GltfNode>>,
-    meshes: Res<Assets<GltfMesh>>,
-    skins: Res<Assets<GltfSkin>>,
-    poses: Res<Assets<SkinnedMeshInverseBindposes>>,
     mut materials: ResMut<Assets<InkMaterial>>,
 ) {
     if view.current.creature.is_none() || !rigs.is_empty() {
         return;
     }
-    let Some(file) = files.get(&model.0) else {
-        return;
-    };
-    let body = (file.nodes.iter())
-        .filter_map(|node| nodes.get(node))
-        .find_map(|node| {
-            let skin = skins.get(node.skin.as_ref()?)?;
-            let mesh = meshes.get(node.mesh.as_ref()?)?;
-            Some((mesh, skin, poses.get(&skin.inverse_bind_matrices)?))
-        });
-    let Some((mesh, skin, inverse)) = body else {
-        error_once!("{FILE} has no skinned mesh");
-        return;
-    };
-
-    // Bones in the order of the file, then sorted from the root.
-    let joints: Vec<_> = (skin.joints.iter())
-        .map(|joint| nodes.get(joint).map_or("", |node| node.name.as_str()))
-        .collect();
-    let mut parents = vec![None; joints.len()];
-    for (index, joint) in skin.joints.iter().enumerate() {
-        for child in nodes.get(joint).iter().flat_map(|node| &node.children) {
-            let child = skin
-                .joints
-                .iter()
-                .position(|other| other.id() == child.id());
-            if let Some(child) = child {
-                parents[child] = Some(index);
-            }
-        }
-    }
-    let depth = |mut index: usize| {
-        let mut depth = 0;
-        while let Some(parent) = parents[index] {
-            index = parent;
-            depth += 1;
-        }
-        depth
-    };
-    let mut order: Vec<usize> = (0..joints.len()).collect();
-    order.sort_by_key(|index| depth(*index));
-    let rank: HashMap<usize, usize> = order.iter().enumerate().map(|(i, j)| (*j, i)).collect();
-
-    let entities: Vec<Entity> = (joints.iter())
-        .map(|_| commands.spawn(Transform::default()).id())
-        .collect();
-    let bones: Vec<Bone> = order
-        .iter()
-        .map(|joint| Bone {
-            entity: entities[*joint],
-            parent: parents[*joint].map(|parent| rank[&parent]),
-            bind: Vec3::from(Affine3A::from_mat4(inverse[*joint]).inverse().translation),
-            role: role(joints[*joint]),
-        })
-        .collect();
-    let find = |name: &str| {
-        let joint = joints.iter().position(|joint| *joint == name)?;
-        Some(rank[&joint])
-    };
-    let mut limbs = [[0; 3]; 4];
-    for (limb, names) in limbs.iter_mut().zip(LIMBS) {
-        for (bone, name) in limb.iter_mut().zip(names) {
-            let Some(found) = find(name) else {
-                error_once!("{FILE} has no bone named {name}");
-                return;
-            };
-            *bone = found;
-        }
-    }
-
     let mut paint = |brightness, hatch| materials.add(strokes.solid(brightness, hatch).looming());
     let hide = paint(0.24, 0.0);
     let basalt = paint(0.5, 0.7);
     let horn = paint(0.85, 0.6);
     let wreck = paint(0.75, 0.8);
     let glow = paint(1.0, 0.0);
-    for primitive in &mesh.primitives {
-        let name = (file.named_materials.iter())
-            .find(|(_, material)| primitive.material.as_ref() == Some(*material))
-            .map_or("", |(name, _)| &**name);
-        let material = match name {
+    let joints = workshop.assemble(&mut commands, &models.creature, |name, part| {
+        part.insert(MeshTag::new(TAG));
+        if name == "glow" {
+            part.insert(NotShadowCaster);
+        }
+        match name {
             "hide" => &hide,
             "basalt" => &basalt,
             "horn" => &horn,
             "glow" => &glow,
             _ => &wreck,
-        };
-        let mut part = commands.spawn((
-            Mesh3d(primitive.mesh.clone()),
-            MeshMaterial3d(material.clone()),
-            MeshTag::new(TAG),
-            SkinnedMesh {
-                inverse_bindposes: skin.inverse_bind_matrices.clone(),
-                joints: entities.clone(),
-            },
-            NoFrustumCulling,
-        ));
-        if name == "glow" {
-            part.insert(NotShadowCaster);
+        }
+        .clone()
+    });
+    let Some(joints) = joints else {
+        return;
+    };
+    let mut limbs = [[0; 3]; 4];
+    for (limb, names) in limbs.iter_mut().zip(LIMBS) {
+        for (bone, name) in limb.iter_mut().zip(names) {
+            let Some(found) = joints.iter().position(|joint| joint.name == name) else {
+                error_once!("the creature has no bone named {name}");
+                continue;
+            };
+            *bone = found;
         }
     }
+    let bones = (joints.into_iter())
+        .map(|joint| Bone {
+            entity: joint.entity,
+            parent: joint.parent,
+            bind: joint.bind,
+            role: role(&joint.name),
+        })
+        .collect();
     commands.spawn(Rig {
         bones,
         limbs,
@@ -285,6 +199,30 @@ fn role(name: &str) -> Role {
         (Some("lure"), Some(n), Some(part)) => Role::Lure(number(n), number(part) as f32),
         _ => Role::Still,
     }
+}
+
+/// How far the crown is loaded: 0 at rest, 1 when the lances leave.
+fn load(creature: &Creature, tick: f64) -> f32 {
+    if creature.mood != Mood::Lancing {
+        return 0.0;
+    }
+    let length = (creature.volley_tick - creature.since_tick).max(1) as f64;
+    let rise = ((tick - creature.since_tick as f64) / length).clamp(0.0, 1.0) as f32;
+    let left = (creature.until_tick as f64 - tick) as f32 * TICK_SECONDS;
+    smooth(rise) * smooth((left / 0.8).clamp(0.0, 1.0))
+}
+
+/// Kick of the lance that has just left this horn, 1 to 0.
+fn kick(creature: &Creature, horn: usize, tick: f64) -> f32 {
+    (creature.lances.iter())
+        .filter(|lance| usize::from(lance.horn) + 1 == horn)
+        .map(|lance| (-5.0 * age(lance, tick)).exp())
+        .fold(0.0, f32::max)
+}
+
+/// Seconds since a lance left.
+fn age(lance: &Lance, tick: f64) -> f32 {
+    (tick - lance.start_tick as f64).max(0.0) as f32 * TICK_SECONDS
 }
 
 /// 0 to 1 and back: how much of the cry is heard and seen.
@@ -356,6 +294,11 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
         0.0
     };
     let breath = wave(8.0, 0.0);
+    let now = tick as f64;
+    // Bent under the weight of the sea, it unfolds as it comes out.
+    let sunk = creature.sunk(now);
+    let bow = smooth((sunk / 110.0).min(1.0));
+    let load = load(creature, now);
 
     let back = Quat::from_rotation_y(-creature.yaw);
     let floor = creature.feet.iter().map(|foot| foot.to.y).sum::<f32>() / 4.0;
@@ -388,7 +331,7 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
         placed[index] = match bone.role {
             Role::Root => (Quat::from_rotation_z(-0.03 * shift), at + lean),
             Role::Chest => {
-                let pitch = 0.015 * breath - 0.05 * inhale + 0.05 * cry;
+                let pitch = 0.015 * breath - 0.05 * inhale + 0.05 * cry - 0.12 * bow + 0.03 * load;
                 (
                     parent * Quat::from_euler(EulerRot::YXZ, swing, pitch, 0.0),
                     at,
@@ -396,15 +339,17 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
             }
             Role::Neck => {
                 let yaw = 0.16 * wave(23.0, 0.0) + 0.05 * wave(9.7, 1.0) - swing;
-                let pitch = 0.04 * wave(8.0, -0.8) - 0.16 * inhale + 0.10 * cry;
-                let yaw = yaw * (1.0 - cry);
+                let pitch =
+                    0.04 * wave(8.0, -0.8) - 0.16 * inhale + 0.10 * cry - 0.28 * bow + 0.07 * load;
+                let yaw = yaw * (1.0 - cry) * (1.0 - bow) * (1.0 - 0.8 * load);
                 (
                     parent * Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0),
                     at,
                 )
             }
             Role::Head => {
-                let pitch = 0.05 * wave(8.0, -1.4) - 0.2 * inhale + 0.06 * cry;
+                let pitch =
+                    0.05 * wave(8.0, -1.4) - 0.2 * inhale + 0.06 * cry - 0.3 * bow - 0.05 * load;
                 let shake = cry * 0.035 * wave(0.43, 0.0);
                 let roll = 0.05 * wave(17.0, 2.0) + shake;
                 (
@@ -419,7 +364,10 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
             Role::Horn(n) => {
                 // Spreads like a hand.
                 let out = (bone.bind - Vec3::new(0.0, 90.0, bone.bind.z)).normalize_or(Vec3::Y);
-                let angle = 0.02 * wave(11.0, n as f32 * 1.3) - 0.06 * inhale + 0.13 * cry;
+                let angle = 0.02 * wave(11.0, n as f32 * 1.3) - 0.06 * inhale + 0.13 * cry
+                    - 0.10 * bow
+                    + 0.11 * load
+                    - 0.16 * kick(creature, n, now);
                 (
                     parent * Quat::from_axis_angle(out.cross(Vec3::Z).normalize_or(Vec3::X), angle),
                     at,
@@ -455,7 +403,7 @@ fn bones(rig: &Rig, creature: &Creature, tick: u64) -> Vec<(Quat, Vec3)> {
     }
     // Into the world.
     let turn = Quat::from_rotation_y(creature.yaw);
-    let foot = Vec3::new(creature.position.x, floor, creature.position.y);
+    let foot = Vec3::new(creature.position.x, floor - sunk, creature.position.y);
     for (rotation, at) in &mut placed {
         *rotation = turn * *rotation;
         *at = foot + turn * *at;
@@ -490,15 +438,81 @@ fn pose(
     }
     let t = tick as f32 * TICK_SECONDS;
     let since = (tick.saturating_sub(creature.since_tick)) as f32 * TICK_SECONDS;
-    let shine = if creature.mood == Mood::Crying {
-        0.5 + 0.5 * cry(since)
-    } else {
-        // Follows the breath.
-        0.5 + 0.3 * (TAU * t / 8.0).sin()
+    // Follows the breath.
+    let calm = 0.5 + 0.3 * (TAU * t / 8.0).sin();
+    let shine = match creature.mood {
+        Mood::Crying => 0.5 + 0.5 * cry(since),
+        Mood::Rising => 0.9,
+        Mood::Lancing => calm + (1.0 - calm) * load(creature, tick as f64),
+        _ => calm,
     };
     if let Some(mut glow) = materials.get_mut(&rig.glow) {
         glow.shine(shine);
     }
+}
+
+/// Draws the lances. They keep their own pace: light does not wait for the next drawing.
+fn shoot(
+    fixed: Res<Time<Fixed>>,
+    view: Res<View>,
+    camera: Query<&Transform, With<Camera3d>>,
+    rigs: Query<&Rig>,
+    joints: Query<&Transform, Without<Camera3d>>,
+    mut sheets: Query<(&Mesh3d, &mut Visibility), With<Beams>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    /// m/s: slow enough to be seen crossing the sky.
+    const SPEED: f32 = 1500.0;
+    /// Seconds during which light leaves the horn.
+    const FLOW: f32 = 0.42;
+    const PARTS: u32 = 14;
+    let Ok((mesh, mut visibility)) = sheets.single_mut() else {
+        return;
+    };
+    let mut shape = Shape::default();
+    if let (Some(creature), Ok(rig), Ok(camera)) =
+        (&view.current.creature, rigs.single(), camera.single())
+    {
+        let tick = view.current.tick as f64 + f64::from(fixed.overstep_fraction()) - 1.0;
+        let eye = camera.translation;
+        // Filaments hang from the tips.
+        let tip = |horn: usize| {
+            (rig.bones.iter())
+                .find(|bone| matches!(bone.role, Role::Lure(n, part) if n == horn && part == 1.0))
+                .and_then(|bone| joints.get(bone.entity).ok())
+                .map(|joint| joint.translation)
+        };
+        let load = load(creature, tick);
+        for horn in 1..=6 {
+            let Some(at) = tip(horn) else { continue };
+            let flash = kick(creature, horn, tick);
+            let size =
+                3.4 * load * (1.0 + 0.25 * (tick as f32 * 0.9 + horn as f32).sin()) + 9.0 * flash;
+            if size > 0.1 {
+                shape.diamond(at, size);
+            }
+        }
+        for lance in &creature.lances {
+            let Some(from) = tip(usize::from(lance.horn) + 1) else {
+                continue;
+            };
+            let age = age(lance, tick);
+            let (head, tail) = (age * SPEED, (age - FLOW).max(0.0) * SPEED);
+            let points: Vec<(Vec3, f32)> = (0..=PARTS)
+                .map(|i| {
+                    let t = i as f32 / PARTS as f32;
+                    let at = from + lance.towards * (tail + (head - tail) * t);
+                    // Sharp in front, thinner behind once it has left the horn.
+                    let front = ((1.0 - t) * 5.0).min(1.0);
+                    let back = if tail > 0.0 { (t * 2.0).min(1.0) } else { 1.0 };
+                    let width = 1.9f32.max(0.0026 * at.distance(eye));
+                    (at, width * front * back)
+                })
+                .collect();
+            shape.tube(6, &points);
+        }
+    }
+    redraw(shape, mesh, &mut visibility, &mut meshes);
 }
 
 /// Ragged ring on the sea.
@@ -528,6 +542,50 @@ fn add_ring(
     }
 }
 
+/// White water around what comes out, and falling from it.
+fn add_cataracts(shape: &mut Shape, sea: &SeaFrame, creature: &Creature, sunk: f32, tick: u64) {
+    const STRIPS: u32 = 22;
+    let mut random = SimRng::new(tick / 6);
+    let out = (1.0 - sunk / 128.0).clamp(0.0, 1.0);
+    if out <= 0.0 {
+        return;
+    }
+    let at = creature.position;
+    let girth = 16.0 + 40.0 * smooth((out * 1.6).min(1.0));
+    add_ring(shape, sea, at, girth - 4.0, girth + 13.0, &mut random);
+    // Less and less water as it ends.
+    let flow = smooth((sunk / 26.0).min(1.0)) * smooth(((out - 0.12) / 0.25).clamp(0.0, 1.0));
+    if flow <= 0.0 {
+        return;
+    }
+    for i in 0..STRIPS {
+        // The same places from one drawing to the next, with ragged edges.
+        let seed = (i as f32 * 0.618).fract();
+        let angle = TAU * (i as f32 + 0.6 * seed) / STRIPS as f32;
+        let away = Vec2::from_angle(angle) * Vec2::new(1.0, 0.8);
+        let top = (58.0 * out) * (0.45 + 0.55 * (seed * 7.0).fract()) * flow;
+        let foot = at + away * girth;
+        let high = at + away * (girth - 5.0 - 0.18 * top);
+        let side = away.perp().normalize_or(Vec2::X);
+        let wide = (1.2 + 2.6 * (seed * 3.0).fract()) * flow;
+        let base = sea.height(foot) - 0.5;
+        let mut point = |p: Vec2, width: f32, height: f32| {
+            let p = p + side * width * random.range(0.6, 1.2);
+            Vec3::new(p.x, height, p.y)
+        };
+        let middle = high.lerp(foot, 0.75);
+        let corners = [
+            point(high, -0.3 * wide, base + top),
+            point(high, 0.3 * wide, base + top * 0.94),
+            point(middle, wide, base + top * 0.4),
+            point(foot, 1.7 * wide, base),
+            point(foot, -1.7 * wide, base),
+            point(middle, -wide, base + top * 0.4),
+        ];
+        shape.leaf(&corners, Vec3::Y);
+    }
+}
+
 /// Water around the limbs, and thrown up by the hands.
 fn foam(
     time: Res<Time>,
@@ -547,6 +605,20 @@ fn foam(
             foam.splashes.push((at.xz(), 0.0));
         }
     }
+    let rising = (view.current.creature.as_ref()).filter(|creature| creature.mood == Mood::Rising);
+    if let Some(creature) = rising {
+        let sunk = creature.sunk(view.current.tick as f64);
+        foam.until_burst -= time.delta_secs();
+        // The horns only part the water; the shoulders tear it.
+        if foam.until_burst <= 0.0 && sunk < 120.0 {
+            foam.until_burst = foam.random.range(0.45, 0.8);
+            let out = Vec2::from_angle(foam.random.range(0.0, TAU));
+            let reach = foam
+                .random
+                .range(14.0, 18.0 + 30.0 * smooth(1.0 - sunk / 152.0));
+            foam.splashes.push((creature.position + out * reach, 0.0));
+        }
+    }
     for (_, age) in &mut foam.splashes {
         *age += time.delta_secs();
     }
@@ -557,8 +629,16 @@ fn foam(
         let sea = view.sea(fixed.overstep_fraction());
         let tick = view.current.tick;
         let turn = Quat::from_rotation_y(creature.yaw);
+        let sunk = creature.sunk(tick as f64);
+        if sunk > 0.0 {
+            add_cataracts(&mut shape, &sea, creature, sunk, tick);
+        }
         for (index, foot) in creature.feet.iter().enumerate() {
             let sole = foot.at(tick as f64);
+            // Under the sea with the rest.
+            if sunk > 40.0 {
+                continue;
+            }
             // Shins lean forward under the water.
             let lean = if index < 2 {
                 Vec3::ZERO
@@ -626,6 +706,7 @@ fn foam(
 
 fn tremble(
     time: Res<Time>,
+    view: Res<View>,
     mut tremor: ResMut<Tremor>,
     mut events: MessageReader<Happened>,
     camera: Query<&Transform, With<Camera3d>>,
@@ -637,11 +718,14 @@ fn tremble(
         let (at, strength) = match event {
             SimEvent::FootFell { foot, at } => (*at, if *foot < 2 { 0.011 } else { 0.005 }),
             SimEvent::CriedOut(at) => (*at, 0.008),
+            SimEvent::Unleashed => (crate::scene::WAVE_ORIGIN, 0.012),
             _ => continue,
         };
         let distance = at.distance(ear);
         let late = match event {
-            SimEvent::CriedOut(_) => BURST.0 + distance / 343.0,
+            // With the sound, which does not wait either.
+            SimEvent::CriedOut(_) => BURST.0,
+            SimEvent::Unleashed => 0.0,
             _ => distance / TREMOR_SPEED,
         };
         let strength = strength / (1.0 + distance / 260.0);
@@ -657,6 +741,15 @@ fn tremble(
         }
         *late > 0.0
     });
+    // The ground rumbles as long as it rises.
+    if let Some(creature) = &view.current.creature
+        && creature.mood == Mood::Rising
+    {
+        let moved = 1.0 - creature.sunk(view.current.tick as f64) / 152.0;
+        let distance = creature.position.distance(ear.xz());
+        let strength = 0.0055 * (PI * moved).sin().max(0.15);
+        arrived = arrived.max(strength / (1.0 + distance / 400.0));
+    }
     tremor.level = tremor.level.max(arrived);
 }
 

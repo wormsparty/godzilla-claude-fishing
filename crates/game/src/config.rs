@@ -10,7 +10,7 @@ use render_ink::{InkStyle, Palette};
 use serde::{Deserialize, de::DeserializeOwned};
 use sim::{Offer, SimConfig, Species};
 
-use crate::{GameState, creature::Model};
+use crate::{GameState, rigged::Models};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaletteName {
@@ -35,7 +35,10 @@ impl FromStr for PaletteName {
 #[derive(Clone, Debug, Deserialize)]
 pub struct InkConfig {
     pub style: InkStyle,
+    /// Colour wave of the style tests.
     pub wave_seconds: f32,
+    /// How long the sky takes to change when the omens begin.
+    pub fade_seconds: f32,
     pub calm: Palette,
     pub omens: Palette,
     pub danger: Palette,
@@ -356,11 +359,11 @@ fn refresh(
 /// The game starts once everything it needs is there.
 fn begin(
     config: Option<Res<Config>>,
-    model: Option<Res<Model>>,
+    models: Option<Res<Models>>,
     assets: Res<AssetServer>,
     mut next: ResMut<NextState<GameState>>,
 ) {
-    if config.is_some() && model.is_some_and(|model| model.is_ready(&assets)) {
+    if config.is_some() && models.is_some_and(|models| models.are_ready(&assets)) {
         next.set(GameState::Playing);
     }
 }

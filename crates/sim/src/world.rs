@@ -4,11 +4,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Aboard, Act, ActState, Bay, BoatId, Catch, Creature, Offer, PlayerCommand, PlayerId, Rod,
-    SeaState, Shoal, SimConfig, SimEvent, SimRng,
+    SeaState, Shoal, SimConfig, SimEvent, SimRng, Story,
     boat::{self, Boat},
     creature,
     fishing::{self, Angler, Notebook, Shoals},
     player::{self, Body, Commands, Player, Radio},
+    story,
 };
 
 /// Everything needed to start a game: two sims with the same setup and commands stay identical.
@@ -64,6 +65,7 @@ pub struct BoatState {
 pub struct Snapshot {
     pub tick: u64,
     pub act: ActState,
+    pub story: Story,
     pub rng: SimRng,
     pub sea: SeaState,
     pub players: Vec<PlayerState>,
@@ -87,21 +89,38 @@ impl Sim {
         let mut world = World::new();
         world.insert_resource(setup.config.clone());
         let mut random = SimRng::new(setup.seed);
-        world.insert_resource(Shoals::new(&mut random));
+        world.insert_resource(if setup.act < Act::Emergence {
+            Shoals::new(&mut random)
+        } else {
+            Shoals::default()
+        });
         world.insert_resource(random);
         world.init_resource::<Notebook>();
         world.init_resource::<Radio>();
-        world.insert_resource(ActState {
+        let act = ActState {
             act: setup.act,
             since_tick: 0,
-        });
+        };
+        world.insert_resource(act);
+        // Later acts begin in the middle of the music.
+        let story = Story {
+            drop_tick: (setup.act > Act::Emergence).then_some(0),
+            ..Default::default()
+        };
+        world.insert_resource(story);
         world.insert_resource(Events(vec![SimEvent::ActStarted(setup.act)]));
         world.init_resource::<Commands>();
         world.init_resource::<Tick>();
-        world.init_resource::<SeaState>();
+        let level = story::level(&setup.config.story, act, &story, 0);
+        world.insert_resource(SeaState {
+            level,
+            ..Default::default()
+        });
         let bay = Bay::new();
         let (at, yaw) = bay.boat_start();
-        world.spawn(Boat::new(BoatId(0), at, yaw));
+        let mut boat = Boat::new(BoatId(0), at, yaw);
+        boat.position.y = level;
+        world.spawn(boat);
         for index in 0..setup.players {
             let (position, yaw) = bay.player_start(index);
             world.spawn((
@@ -118,7 +137,7 @@ impl Sim {
             ));
         }
 
-        if setup.act >= Act::Emergence {
+        if setup.act > Act::Emergence {
             world.insert_resource(Creature::new(&bay, 0));
         }
         world.insert_resource(bay);
@@ -128,6 +147,7 @@ impl Sim {
         schedule.add_systems(
             (
                 forget_shocks,
+                story::direct,
                 player::interact,
                 player::walk,
                 creature::live,
@@ -202,6 +222,7 @@ impl Sim {
         Snapshot {
             tick: self.tick,
             act: *self.world.resource::<ActState>(),
+            story: *self.world.resource::<Story>(),
             rng: self.world.resource::<SimRng>().clone(),
             sea: self.world.resource::<SeaState>().clone(),
             players,

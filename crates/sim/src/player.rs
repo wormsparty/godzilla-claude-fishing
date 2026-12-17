@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
 use crate::{
-    Bay, BoatId, Buttons, PlayerCommand, PlayerId, Rod, SimConfig, SimEvent, TICK_SECONDS,
+    Bay, BoatId, Buttons, PlayerCommand, PlayerId, Rod, SeaState, SimConfig, SimEvent,
+    TICK_SECONDS,
     bay::{WADING, around},
     boat::{Boat, SEATS},
     fishing::Angler,
@@ -94,6 +95,7 @@ fn offer(
     boats: &Query<&Boat>,
     taken: &Taken,
     reach: f32,
+    level: f32,
     player: &Player,
     body: &Body,
     aboard: Option<&Aboard>,
@@ -101,7 +103,7 @@ fn offer(
 ) -> Option<(Offer, Vec3)> {
     if let Some(aboard) = aboard {
         let boat = boats.iter().find(|boat| boat.id == aboard.boat)?;
-        return landing(bay, boat, look, reach).map(|at| (Offer::Land, at));
+        return landing(bay, boat, look, reach, level).map(|at| (Offer::Land, at));
     }
     let comforts = &bay.comforts;
     let mut things = vec![
@@ -156,6 +158,7 @@ pub(crate) fn interact(
     commands: Res<Commands>,
     config: Res<SimConfig>,
     bay: Res<Bay>,
+    sea: Res<SeaState>,
     mut radio: ResMut<Radio>,
     mut events: ResMut<Events>,
     boats: Query<&Boat>,
@@ -186,7 +189,7 @@ pub(crate) fn interact(
         player.held = command.buttons;
 
         // Both hands are busy. Nobody gets up either: the fish would win.
-        if matches!(angler.rod, Rod::Fighting(_)) {
+        if matches!(angler.rod, Rod::Fighting(_) | Rod::Snagged { .. }) {
             player.offer = None;
             continue;
         }
@@ -202,6 +205,7 @@ pub(crate) fn interact(
             &boats,
             &taken,
             reach,
+            sea.level,
             &player,
             &body,
             aboard,
@@ -277,7 +281,9 @@ fn boat_distance(boat: &Boat, from: Vec3) -> f32 {
 }
 
 /// Closest place to stand, preferring where the player looks.
-fn landing(bay: &Bay, boat: &Boat, yaw: f32, reach: f32) -> Option<Vec3> {
+fn landing(bay: &Bay, boat: &Boat, yaw: f32, reach: f32, level: f32) -> Option<Vec3> {
+    // At low tide, one climbs along the piles.
+    let arm = boat.position.y + 1.8 - level.min(0.0);
     let (sin, cos) = ops::sin_cos(yaw);
     let look = Vec2::new(-sin, -cos);
     let center = boat.flat();
@@ -285,7 +291,7 @@ fn landing(bay: &Bay, boat: &Boat, yaw: f32, reach: f32) -> Option<Vec3> {
         .into_iter()
         .flat_map(|share| around(center, reach * share, 24))
         .filter_map(|at| {
-            let ground = bay.ground(at, boat.position.y + 1.8, 0.0);
+            let ground = bay.ground(at, arm, 0.0);
             let position = Vec3::new(at.x, ground, at.y);
             let distance = boat_distance(boat, position);
             let free = bay.push_out(at, RADIUS, ground + STEP, ground + HEIGHT) == at;

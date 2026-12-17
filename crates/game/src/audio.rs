@@ -4,7 +4,7 @@ use std::{collections::HashMap, time::Duration};
 
 use bevy::prelude::*;
 use bevy_kira_audio::prelude::{Audio, AudioSource, *};
-use sim::{Rod, SimEvent, SimRng, bay::SolidKind};
+use sim::{Act, BPM, Rod, SimEvent, SimRng, TICK_RATE, bay::SolidKind};
 
 use crate::{
     GameState,
@@ -33,9 +33,44 @@ enum Loop {
     Drag,
     Creak,
     Breath,
+    /// The calm theme, torn little by little.
+    Omen,
+    Bass,
+    Drums,
+    Pulse,
+    Horns,
+    Choir,
 }
 
-const LOOPS: [(Loop, &str); 14] = [
+/// What a sound follows.
+#[derive(Clone, Copy, PartialEq)]
+enum Clock {
+    Free,
+    /// Seconds since the omens began, and length of the file.
+    Omens(f64),
+    /// Seconds since the first beat of the danger, and length of the file.
+    Danger(f64),
+}
+
+impl Loop {
+    fn clock(self) -> Clock {
+        match self {
+            Loop::Omen => Clock::Omens(100.0),
+            Loop::Bass | Loop::Drums | Loop::Pulse | Loop::Horns | Loop::Choir => {
+                Clock::Danger(BARS * BAR)
+            }
+            _ => Clock::Free,
+        }
+    }
+}
+
+/// Length of a bar of the danger theme, in seconds, and number of bars.
+const BAR: f64 = 4.0 * 60.0 / BPM as f64;
+const BARS: f64 = 24.0;
+/// Further than this from the simulation, a layer is put back in time, in seconds.
+const DRIFT: f64 = 0.15;
+
+const LOOPS: [(Loop, &str); 20] = [
     (Loop::Guitar, "calm_guitar"),
     (Loop::Piano, "calm_piano"),
     (Loop::Warmth, "calm_warmth"),
@@ -50,9 +85,15 @@ const LOOPS: [(Loop, &str); 14] = [
     (Loop::Drag, "drag"),
     (Loop::Creak, "creak"),
     (Loop::Breath, "giant_breath"),
+    (Loop::Omen, "radio_omen"),
+    (Loop::Bass, "danger_bass"),
+    (Loop::Drums, "danger_drums"),
+    (Loop::Pulse, "danger_pulse"),
+    (Loop::Horns, "danger_horns"),
+    (Loop::Choir, "danger_choir"),
 ];
 
-const SHOTS: [&str; 23] = [
+const SHOTS: [&str; 28] = [
     "radio_tuning",
     "gull_1",
     "gull_2",
@@ -69,6 +110,11 @@ const SHOTS: [&str; 23] = [
     "giant_step_1",
     "giant_step_2",
     "giant_cry",
+    "giant_call",
+    "giant_rise",
+    "lance",
+    "flock",
+    "danger_drop",
     "step_wood_1",
     "step_wood_2",
     "step_wood_3",
@@ -96,7 +142,11 @@ struct Coming {
 
 struct Playing {
     name: Loop,
-    instance: Handle<AudioInstance>,
+    file: Handle<AudioSource>,
+    /// Absent until its clock starts.
+    instance: Option<Handle<AudioInstance>>,
+    /// Seconds before its place in time is checked again.
+    until_check: f32,
     /// 0 to 1, as asked last.
     gain: f32,
     rate: f64,
@@ -116,6 +166,9 @@ struct Sounds {
     music: f32,
     page_open: bool,
     coming: Vec<Coming>,
+    /// Tick at which the omens began, before 0 when the game starts later.
+    omens: Option<i64>,
+    called: bool,
 }
 
 pub struct SoundPlugin;
@@ -147,6 +200,8 @@ fn load(mut commands: Commands, assets: Res<AssetServer>) {
         music: 0.0,
         page_open: false,
         coming: Vec::new(),
+        omens: None,
+        called: false,
     });
 }
 
@@ -167,8 +222,12 @@ impl Sounds {
         if gain < 0.01 {
             return;
         }
-        // Never twice exactly the same.
-        let rate = f64::from(self.random.range(0.95, 1.05));
+        // Never twice exactly the same, except for what is in tune.
+        let rate = if name == "danger_drop" {
+            1.0
+        } else {
+            f64::from(self.random.range(0.95, 1.05))
+        };
         audio
             .play(file.clone())
             .with_volume(decibels(gain))
@@ -207,7 +266,13 @@ fn begin(
         .into_iter()
         .map(|(name, file)| Playing {
             name,
-            instance: audio.play(file).looped().with_volume(SILENCE).handle(),
+            // Layers of the calm theme start together.
+            instance: (name.clock() == Clock::Free).then(|| {
+                let file = file.clone();
+                audio.play(file).looped().with_volume(SILENCE).handle()
+            }),
+            file,
+            until_check: 1.0,
             gain: 0.0,
             rate: 1.0,
         })
@@ -273,10 +338,29 @@ fn react(
                 _ => ("giant_step_2", 0.5, *at, 300.0),
             }),
             SimEvent::CriedOut(at) => Some(("giant_cry", 1.0, *at, 900.0)),
+            SimEvent::Rose(at) => Some(("giant_rise", 1.0, *at, 900.0)),
+            // Heard from where it passes closest.
+            SimEvent::Lanced { towards, .. } => view.current.creature.as_ref().map(|creature| {
+                let from = Vec3::new(creature.position.x, 110.0, creature.position.y);
+                let along = (ear.at - from).dot(*towards).max(0.0);
+                ("lance", 0.65, from + *towards * along, 420.0)
+            }),
             _ => None,
         };
         if let Some((name, gain, from, near)) = giant {
-            let late = from.distance(ear.at) / SPEED_OF_SOUND;
+            let mut late = from.distance(ear.at) / SPEED_OF_SOUND;
+            // One watches its mouth open: a late cry looks like a mistake.
+            if name == "giant_cry" {
+                late = 0.0;
+            }
+            if name == "lance"
+                && let Some(drop) = view.current.story.drop_tick
+            {
+                // Late as any sound, but on the next sixteenth.
+                let now = (view.current.tick - drop) as f32 / TICK_RATE as f32;
+                let step = BAR as f32 / 16.0;
+                late = ((now + late) / step).ceil() * step - now;
+            }
             sounds.coming.push(Coming {
                 name,
                 late,
@@ -298,6 +382,16 @@ fn react(
             SimEvent::Caught { player, .. } => {
                 sounds.play(&audio, "splash", 0.5 * volume, 0.0);
                 ("caught", 0.8, body(player), 20.0)
+            }
+            SimEvent::LineTaken(id) => ("snap", 1.0, body(id), 20.0),
+            SimEvent::ActStarted(Act::Omens) => {
+                let at = Vec3::new(-70.0, 9.0, 30.0);
+                ("flock", 0.9, at, 60.0)
+            }
+            SimEvent::Unleashed => {
+                let gain = 0.95 * config.audio.music * config.audio.master;
+                sounds.play(&audio, "danger_drop", gain, 0.0);
+                continue;
             }
             SimEvent::Sipped(id) => ("coffee", 0.7, body(id), 10.0),
             SimEvent::RadioTuned(..) => ("radio_tuning", 0.6, obstacles.0.comforts.radio, 8.0),
@@ -369,14 +463,32 @@ fn wander(
                     ("ground", 3.99)
                 };
                 let name = format!("step_{kind}_{}", sounds.random.range(1.0, count) as u32);
-                let gain = (0.22 + 0.06 * speed) * config.audio.effects * volume;
+                let gain = (0.07 + 0.02 * speed) * config.audio.effects * volume;
                 sounds.play(&audio, &name, gain, 0.0);
             }
         }
     }
+    let act = view.current.act.act;
+    let since = view.act_seconds();
+    if act == Act::Omens && since > 37.0 && !sounds.called {
+        sounds.called = true;
+        let gain = 0.75 * config.audio.effects * volume;
+        sounds.play(&audio, "giant_call", gain, 0.1);
+    }
+    // They all shout when they leave, and are never heard again.
+    let leaving = act == Act::Omens && since < 11.0;
+    if leaving {
+        sounds.until_gull = sounds.until_gull.min(0.5);
+    } else if act != Act::Calm {
+        return;
+    }
     sounds.until_gull -= dt;
     if sounds.until_gull < 0.0 {
-        sounds.until_gull = sounds.random.range(9.0, 32.0);
+        sounds.until_gull = if leaving {
+            sounds.random.range(0.12, 0.5)
+        } else {
+            sounds.random.range(9.0, 32.0)
+        };
         let name = format!("gull_{}", sounds.random.range(1.0, 3.99) as u32);
         let gain = sounds.random.range(0.08, 0.35) * config.audio.ambience * volume;
         let pan = sounds.random.range(-0.8, 0.8);
@@ -394,6 +506,8 @@ fn mix(
     local: Res<LocalPlayer>,
     obstacles: Res<Obstacles>,
     camera: Query<&Transform, With<Camera3d>>,
+    audio: Res<Audio>,
+    fixed: Res<Time<Fixed>>,
     mut sounds: ResMut<Sounds>,
     mut instances: ResMut<Assets<AudioInstance>>,
 ) {
@@ -423,7 +537,28 @@ fn mix(
     } else {
         1.0
     };
-    let calm = view.current.act.act == sim::Act::Calm;
+    let act = view.current.act;
+    let calm = act.act == Act::Calm;
+    match act.act {
+        Act::Calm => {}
+        Act::Omens => sounds.omens = Some(act.since_tick as i64),
+        // Started there: the radio has already been torn for a while.
+        _ if sounds.omens.is_none() => {
+            sounds.omens = Some(act.since_tick as i64 - 70 * i64::from(TICK_RATE));
+        }
+        _ => {}
+    }
+    let story = &view.current.story;
+    // Even the sea holds its breath.
+    let hushed = view.is_hushed();
+    let hush = if hushed { 0.05 } else { 1.0 };
+    let unleashed = story.drop_tick.is_some();
+    let ambience = ambience * hush * if unleashed { 0.7 } else { 1.0 };
+    let now = view.current.tick as f64 + f64::from(fixed.overstep_fraction()) - 1.0;
+    let seconds_since = |tick: i64| (now - tick as f64) / f64::from(TICK_RATE);
+    let bar = story
+        .drop_tick
+        .map_or(0.0, |drop| seconds_since(drop as i64) / BAR);
     let resting = sounds.music > music_plays;
     let theme = if calm && !resting {
         music * covered
@@ -445,19 +580,21 @@ fn mix(
     let held = local.command.buttons.contains(sim::Buttons::PRIMARY);
     let reeling = match player.rod {
         Rod::Waiting { reeling, .. } => reeling,
-        Rod::Fighting(_) => held,
+        Rod::Fighting(_) | Rod::Snagged { .. } => held,
         _ => false,
     };
     // Louder at sea than between the houses.
     let shore = smooth(40.0, -60.0, -sim::bay::inland(ear.at.xz()));
     let open = smooth(-60.0, -260.0, ear.at.z);
-    let (glow, _) = ear.hear(
-        {
-            let at = sim::glow(view.current.tick as f64);
-            Vec3::new(at.x, 0.0, at.y)
-        },
-        9.0,
-    );
+    let snag = match player.rod {
+        Rod::Snagged { tension, .. } => Some(tension),
+        _ => None,
+    };
+    let glow = sim::glow(act, story, view.current.tick as f64).map_or(0.0, |glow| {
+        let at = Vec3::new(glow.at.x, 0.0, glow.at.y);
+        ear.hear(at, 9.0 + 2.0 * (glow.reach - 8.0).max(0.0)).0
+    });
+    let omens = sounds.omens;
     let motor = view.current.boats.iter().find(|boat| {
         // It only runs with someone at the tiller.
         (view.current.players.iter()).any(|p| {
@@ -485,14 +622,14 @@ fn mix(
                     _ => 3,
                 };
                 (
-                    radio * radio_gain * on(view.current.radio == station),
+                    radio * radio_gain * on(calm && view.current.radio == station),
                     1.0,
                     0.4,
                 )
             }
             Loop::Sea => (ambience * (0.15 + 0.85 * shore), 1.0, 1.0),
             Loop::Wind => (ambience * (0.12 + 0.6 * open), 1.0, 2.0),
-            Loop::Glow => (ambience * 0.5 * glow * on(calm), 1.0, 1.0),
+            Loop::Glow => (ambience * if calm { 0.5 } else { 1.0 } * glow, 1.0, 1.0),
             Loop::Motor => motor.map_or((0.0, 0.8, 0.5), |boat| {
                 let push = boat.throttle.abs();
                 let (heard, _) = ear.hear(boat.position, 22.0);
@@ -508,8 +645,10 @@ fn mix(
                 0.06,
             ),
             Loop::Drag => {
-                let pulled = fight.filter(|fight| fight.running && !held);
-                let rate = pulled.map_or(1.0, |fight| 0.7 + 0.7 * fight.tension);
+                let pulled = (fight.filter(|fight| fight.running && !held))
+                    .map(|fight| fight.tension)
+                    .or(snag);
+                let rate = pulled.map_or(1.0, |tension| 0.7 + 0.7 * tension);
                 (effects * 0.6 * on(pulled.is_some()), f64::from(rate), 0.1)
             }
             Loop::Breath => {
@@ -520,21 +659,76 @@ fn mix(
                 (ambience * heard, 1.0, 1.0)
             }
             Loop::Creak => {
-                let tension = fight.map_or(0.0, |fight| fight.tension);
+                let tension = fight.map(|fight| fight.tension).or(snag).unwrap_or(0.0);
                 let danger = ((tension - 0.62) / 0.4).clamp(0.0, 1.0);
                 (effects * danger, 0.8 + 0.5 * f64::from(danger), 0.08)
             }
+            // Heard from everywhere, more than the little radio could.
+            Loop::Omen => (
+                radio * (0.3 + 0.7 * radio_gain) * on(!calm && story.hush_tick.is_none()),
+                1.0,
+                if hushed { 0.03 } else { 2.0 },
+            ),
+            // Layers come one after the other, on the bar.
+            Loop::Bass => (music * on(unleashed), 1.0, 0.03),
+            Loop::Drums => (music * 0.8 * on(unleashed && bar >= 2.0), 1.0, 0.03),
+            Loop::Pulse => (music * 0.5 * on(unleashed && bar >= 2.0), 1.0, 0.6),
+            Loop::Choir => (music * 0.5 * on(unleashed && bar >= 4.0), 1.0, 3.0),
+            // Their rests are written in the file.
+            Loop::Horns => (music * 0.7 * on(unleashed && bar >= 8.0), 1.0, 0.3),
         };
+        let ease = if hushed { f32::min(ease, 0.12) } else { ease };
+        // What has a clock starts with it, wherever it already is.
+        let place = match name.clock() {
+            Clock::Free => None,
+            Clock::Omens(length) => omens.map(|tick| (tick, length)),
+            Clock::Danger(length) => story.drop_tick.map(|tick| (tick as i64, length)),
+        }
+        .map(|(tick, length)| (seconds_since(tick).rem_euclid(length), length));
         let gain = gain * master * on(playing);
         let ease = if playing { ease } else { 0.3 };
         let playing = &mut sounds.loops[index];
         let next = playing.gain + (gain - playing.gain) * (dt / ease).min(1.0);
         playing.gain = if next.abs() < 1e-4 { 0.0 } else { next };
         let gain = playing.gain;
-        let Some(mut instance) = instances.get_mut(&playing.instance) else {
+        let tween = AudioTween::linear(Duration::from_millis(40));
+        let Some(handle) = &playing.instance else {
+            if let Some((at, _)) = place {
+                let started = audio
+                    .play(playing.file.clone())
+                    .looped()
+                    .start_from(at)
+                    .with_volume(decibels(gain))
+                    .handle();
+                playing.instance = Some(started);
+            }
             continue;
         };
-        let tween = AudioTween::linear(Duration::from_millis(40));
+        let Some(mut instance) = instances.get_mut(handle) else {
+            continue;
+        };
+        if let Some((at, length)) = place {
+            match instance.state() {
+                PlaybackState::Playing { .. } if clock.is_paused() => {
+                    instance.pause(AudioTween::linear(Duration::from_millis(150)));
+                }
+                PlaybackState::Paused { .. } if !clock.is_paused() => {
+                    instance.seek_to(at);
+                    instance.resume(tween);
+                }
+                PlaybackState::Playing { position } => {
+                    playing.until_check -= dt;
+                    let late = (position - at + length / 2.0).rem_euclid(length) - length / 2.0;
+                    if playing.until_check < 0.0 {
+                        playing.until_check = 1.0;
+                        if late.abs() > DRIFT {
+                            instance.seek_to(at);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         instance.set_decibels(decibels(gain), tween);
         if (rate - playing.rate).abs() > 0.01 {
             playing.rate = rate;
@@ -552,6 +746,26 @@ fn smooth(from: f32, to: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Layers that follow a clock last what the code says, or they would drift at each turn.
+    #[test]
+    fn layers_have_the_length_of_their_clock() {
+        for (name, file) in LOOPS {
+            let (Clock::Omens(length) | Clock::Danger(length)) = name.clock() else {
+                continue;
+            };
+            let path = format!(
+                "{}/../../assets/audio/{file}.ogg",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let bytes = std::fs::read(path).unwrap();
+            // The last page of the file tells how many samples came before its end.
+            let page = bytes.windows(4).rposition(|word| word == b"OggS").unwrap();
+            let count = u64::from_le_bytes(bytes[page + 6..page + 14].try_into().unwrap());
+            let seconds = count as f64 / 32_000.0;
+            assert!((seconds - length).abs() < 0.03, "{file}: {seconds} s");
+        }
+    }
 
     #[test]
     fn every_sound_exists() {

@@ -4,7 +4,7 @@
 
 use crate::{
     field::{Random, blend, cone, cut, ellipsoid, gradient, noise, project, surface},
-    mesh::Skin,
+    mesh::{Model, Skin},
     rig::{Binding, CHEST, HEAD, HORNS, LOINS, NECK, PELVIS, Rig, SNOUT, arm, leg, rigid},
 };
 use bevy_math::{Quat, Vec2, Vec3};
@@ -15,11 +15,6 @@ use std::{
 
 /// Side of the cells of the flesh, in metres.
 const CELL: f32 = 1.35;
-
-pub struct Model {
-    pub rig: Rig,
-    pub skins: Vec<Skin>,
-}
 
 /// Flesh of the whole body, except the jaws.
 fn body(p: Vec3) -> f32 {
@@ -971,6 +966,7 @@ pub fn model() -> Model {
     add_wrecks(&mut wreck, &rig);
 
     Model {
+        name: "thalgrun",
         rig,
         skins: vec![hide, basalt, horn, glow, wreck],
     }

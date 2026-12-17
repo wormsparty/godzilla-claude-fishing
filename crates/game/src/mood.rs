@@ -1,4 +1,4 @@
-//! Links the acts of the simulation to palettes and to the colour wave.
+//! Links the acts of the simulation to palettes.
 
 use bevy::prelude::*;
 use render_ink::{Colors, InkPalette, InkStyle};
@@ -9,7 +9,7 @@ use crate::{
     config::{Config, PaletteName},
     options::Options,
     scene::WAVE_ORIGIN,
-    simulation::Happened,
+    simulation::{Happened, View},
 };
 
 pub struct MoodPlugin;
@@ -52,26 +52,33 @@ fn apply_style(
     }
 }
 
+/// Palette of an act. The danger comes with the cry.
+fn palette_of(act: Act, unleashed: bool) -> PaletteName {
+    match act {
+        Act::Calm => PaletteName::Calm,
+        Act::Omens => PaletteName::Omens,
+        Act::Emergence if !unleashed => PaletteName::Omens,
+        _ => PaletteName::Danger,
+    }
+}
+
 fn follow_acts(
     config: Res<Config>,
     options: Res<Options>,
+    view: Res<View>,
     mut events: MessageReader<Happened>,
     mut shown: ResMut<Shown>,
     mut palette: ResMut<InkPalette>,
 ) {
-    for Happened(event) in events.read() {
-        let SimEvent::ActStarted(act) = event else {
-            continue;
-        };
-        let name = options.palette.unwrap_or(match act {
-            Act::Calm => PaletteName::Calm,
-            Act::Omens => PaletteName::Omens,
-            _ => PaletteName::Danger,
-        });
+    if shown.0.is_none() {
+        // First image: whatever came before is over.
+        let now = &view.current;
+        let name = palette_of(now.act.act, now.story.drop_tick.is_some());
+        let name = options.palette.unwrap_or(name);
         if let Some(colors) = colors(&config, name) {
             palette.set(colors);
-            shown.0 = Some(name);
         }
+        shown.0 = Some(name);
         if let Some(name) = options.wave
             && let Some(colors) = colors(&config, name)
         {
@@ -79,9 +86,31 @@ fn follow_acts(
             shown.0 = Some(name);
         }
     }
+    for Happened(event) in events.read() {
+        let story = &view.current.story;
+        let (name, seconds) = match event {
+            SimEvent::ActStarted(act) => (
+                palette_of(*act, story.drop_tick.is_some()),
+                config.ink.fade_seconds,
+            ),
+            // The sky has finished turning on the first beat of the music.
+            SimEvent::CriedOut(_) if story.drop_tick.is_none() => {
+                (PaletteName::Danger, config.sim.story.drop_after)
+            }
+            SimEvent::Unleashed => (PaletteName::Danger, 1.0),
+            _ => continue,
+        };
+        if options.palette.is_some() || options.wave.is_some() || shown.0 == Some(name) {
+            continue;
+        }
+        if let Some(colors) = colors(&config, name) {
+            palette.fade_to(colors, seconds);
+            shown.0 = Some(name);
+        }
+    }
 }
 
-/// Style test, until the acts drive the palettes: 1, 2, 3 fade, Maj + 1, 2, 3 send the wave.
+/// Style test: 1, 2, 3 fade, Maj + 1, 2, 3 send the wave.
 fn try_palettes(
     keys: Res<ButtonInput<KeyCode>>,
     config: Res<Config>,

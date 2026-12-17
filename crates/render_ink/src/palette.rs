@@ -90,7 +90,9 @@ impl InkPalette {
     pub fn shown(&self) -> Colors {
         match self.transition {
             Some((Transition::Fade { seconds }, elapsed)) => {
-                self.from.lerp(self.to, progress(elapsed, seconds))
+                // Starts and ends gently: one should not see when.
+                let t = progress(elapsed, seconds);
+                self.from.lerp(self.to, t * t * (3.0 - 2.0 * t))
             }
             _ => self.to,
         }

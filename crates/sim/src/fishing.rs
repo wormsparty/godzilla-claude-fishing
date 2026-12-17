@@ -6,11 +6,13 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
 use crate::{
-    Aboard, Bay, Buttons, FishingConfig, PlayerId, SeaState, SimConfig, SimEvent, SimRng,
-    SpeciesConfig, TICK_RATE, TICK_SECONDS,
+    Aboard, Act, ActState, Bay, Buttons, FishingConfig, PlayerId, SeaState, SimConfig, SimEvent,
+    SimRng, SpeciesConfig, TICK_RATE, TICK_SECONDS,
+    bay::DEEP,
     boat::Boat,
     player::{Body, Commands, Player, wrap_angle},
     sea::SeaFrame,
+    story,
     world::{Events, Tick},
 };
 
@@ -28,6 +30,8 @@ const TAP: f32 = 0.25;
 const RETRIEVE_SPEED: f32 = 5.0;
 /// Distance at which a shoal no longer notices the bait.
 const SHOAL_REACH: f32 = 12.0;
+/// How fast what holds the line goes away, in m/s.
+const SNAG_SPEED: f32 = 1.6;
 /// The fish only pulls in earnest after this time, in seconds: enough to understand.
 const SETTLING: f32 = 3.0;
 
@@ -140,6 +144,12 @@ pub enum Rod {
         reeling: bool,
     },
     Fighting(Fight),
+    /// Something holds the line. It cannot be brought in.
+    Snagged {
+        at: Vec2,
+        /// As in [`Fight::tension`].
+        tension: f32,
+    },
     /// The catch is in hand, for everyone to see.
     Showing {
         species: Species,
@@ -156,7 +166,9 @@ impl Rod {
     /// Where the line meets the water. `None` without a line on the water.
     pub fn float(&self) -> Option<Vec2> {
         match self {
-            Rod::Waiting { at, .. } | Rod::Fighting(Fight { at, .. }) => Some(*at),
+            Rod::Waiting { at, .. } | Rod::Fighting(Fight { at, .. }) | Rod::Snagged { at, .. } => {
+                Some(*at)
+            }
             _ => None,
         }
     }
@@ -191,6 +203,12 @@ impl Rod {
                 lean: a.lean + (b.lean - a.lean) * t,
                 ..b
             }),
+            (Rod::Snagged { at: a, tension: s }, Rod::Snagged { at: b, tension: t2 }) => {
+                Rod::Snagged {
+                    at: a.lerp(b, t),
+                    tension: s + (t2 - s) * t,
+                }
+            }
             (_, next) => next,
         }
     }
@@ -221,7 +239,7 @@ impl Angler {
             Rod::Flying { at, .. } => Some(yaw_towards(Vec2::new(at.x, at.z) - from)),
             // Turned towards whoever looks over the shoulder.
             Rod::Showing { .. } => Some(look + PI),
-            Rod::Waiting { at, .. } | Rod::Fighting(Fight { at, .. }) => {
+            Rod::Waiting { at, .. } | Rod::Fighting(Fight { at, .. }) | Rod::Snagged { at, .. } => {
                 Some(yaw_towards(at - from))
             }
         }
@@ -240,11 +258,16 @@ pub struct Shoal {
     /// 0.5 to 1.
     pub size: f32,
     target: Vec2,
+    /// Leaves, and bites no more.
+    pub fleeing: bool,
 }
 
 impl Shoal {
     /// How much it notices a bait: 1 above it, 0 out of reach.
     pub fn interest(&self, bait: Vec2) -> f32 {
+        if self.fleeing {
+            return 0.0;
+        }
         (1.0 - self.at.distance(bait) / SHOAL_REACH).max(0.0)
     }
 }
@@ -263,21 +286,18 @@ const HAUNTS: [Vec2; 5] = [
     Vec2::new(-112.0, -40.0),
 ];
 const FOLLOWERS: usize = 2;
-
-/// A faint light deep under the surface, that wanders in the bay and gathers the fish.
-pub fn glow(tick: f64) -> Vec2 {
-    let t = (tick / f64::from(TICK_RATE) / 420.0).fract() as f32 * TAU;
-    Vec2::new(
-        -22.0 + 42.0 * ops::sin(t + 3.6),
-        -22.0 + 34.0 * ops::sin(2.0 * t + 0.4),
-    )
-}
+/// Where everything that swims goes when the omens begin, and at which speed in m/s.
+const FLIGHT: Vec2 = Vec2::new(-0.18, 1.0);
+const FLIGHT_SPEED: f32 = 4.6;
+/// Newcomers, in ticks: until when, and how often.
+const FLIGHT_TICKS: u64 = 24 * TICK_RATE as u64;
+const FLIGHT_EVERY: u64 = 60;
 
 fn haunt(index: usize, tick: u64) -> Vec2 {
     HAUNTS
         .get(index)
         .copied()
-        .unwrap_or_else(|| glow(tick as f64))
+        .unwrap_or_else(|| story::wander(tick as f64))
 }
 
 impl Shoals {
@@ -291,6 +311,7 @@ impl Shoals {
                         velocity: Vec2::ZERO,
                         size: random.range(0.5, 1.0),
                         target: at,
+                        fleeing: false,
                     }
                 })
                 .collect(),
@@ -308,11 +329,24 @@ impl Shoals {
 
 pub(crate) fn swim(
     tick: Res<Tick>,
+    act: Res<ActState>,
+    sea: Res<SeaState>,
     bay: Res<Bay>,
     mut random: ResMut<SimRng>,
     mut shoals: ResMut<Shoals>,
     anglers: Query<(&Player, &Angler)>,
 ) {
+    if act.act != Act::Calm {
+        flee(
+            &mut shoals,
+            &mut random,
+            &bay,
+            sea.level,
+            act.as_ref(),
+            tick.0,
+        );
+        return;
+    }
     let mut baits: Vec<(PlayerId, Vec2)> = anglers
         .iter()
         .filter_map(|(player, angler)| match angler.rod {
@@ -358,13 +392,45 @@ pub(crate) fn swim(
     }
 }
 
+/// All in the same direction: away from the deep. Others come from the open sea, then no more.
+fn flee(
+    shoals: &mut Shoals,
+    random: &mut SimRng,
+    bay: &Bay,
+    level: f32,
+    act: &ActState,
+    tick: u64,
+) {
+    let since = tick - act.since_tick;
+    if act.act == Act::Omens && since < FLIGHT_TICKS && since.is_multiple_of(FLIGHT_EVERY) {
+        // They pass around the pier, where one looks.
+        let at = Vec2::new(random.range(-125.0, 45.0), random.range(-75.0, -35.0));
+        if bay.is_water(at, level) {
+            shoals.0.push(Shoal {
+                at,
+                velocity: Vec2::ZERO,
+                size: random.range(0.7, 1.0),
+                target: at,
+                fleeing: true,
+            });
+        }
+    }
+    let wanted = FLIGHT.normalize() * FLIGHT_SPEED;
+    shoals.0.retain_mut(|shoal| {
+        shoal.fleeing = true;
+        shoal.velocity += (wanted - shoal.velocity) * (1.5 * TICK_SECONDS);
+        shoal.at += shoal.velocity * TICK_SECONDS;
+        bay.terrain(shoal.at) < level - 0.5
+    });
+}
+
 /// What surrounds a rod during a tick.
 struct Waters<'a> {
     rules: &'a FishingConfig,
     bay: &'a Bay,
     sea: &'a SeaFrame,
     shoals: &'a Shoals,
-    glow: Vec2,
+    glow: Option<Vec2>,
     caught: usize,
 }
 
@@ -383,7 +449,9 @@ impl Waters<'_> {
     /// Which fish comes, and how long it is.
     fn choose(&self, at: Vec2, calm: f32, random: &mut SimRng) -> Option<(Species, f32)> {
         let depth = self.sea.shape.x - self.bay.terrain(at);
-        let near_glow = (1.0 - at.distance(self.glow) / 30.0).max(0.0);
+        let near_glow = self
+            .glow
+            .map_or(0.0, |glow| (1.0 - at.distance(glow) / 30.0).max(0.0));
         let weight = |fish: &SpeciesConfig| {
             if self.caught < fish.after as usize {
                 return 0.0;
@@ -488,6 +556,17 @@ impl Turn<'_> {
                 at, lure, wariness, ..
             } => self.wait(waters, random, at, lure, wariness),
             Rod::Fighting(fight) => self.fight(waters, random, fight),
+            Rod::Snagged { at, tension } => {
+                // Towards the deep, slowly, whatever one does.
+                let out = Vec2::new(DEEP.x, DEEP.z) - at;
+                let to = at + out.normalize_or_zero() * SNAG_SPEED * dt;
+                let free = (to - self.flat()).length() < rules.line_max && waters.is_water(to);
+                Rod::Snagged {
+                    at: if free { to } else { at },
+                    tension: (tension + 0.16 * dt + if self.primary { 0.1 * dt } else { 0.0 })
+                        .min(1.1),
+                }
+            }
             Rod::Showing { left, .. }
                 if left <= dt || (self.pressed && left < rules.show_seconds - 0.8) =>
             {
@@ -795,6 +874,7 @@ impl Turn<'_> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fish(
     tick: Res<Tick>,
+    act: Res<ActState>,
     config: Res<SimConfig>,
     bay: Res<Bay>,
     sea: Res<SeaState>,
@@ -850,7 +930,7 @@ pub(crate) fn fish(
             bay: &bay,
             sea: &frame,
             shoals: &shoals,
-            glow: glow(tick.0 as f64),
+            glow: (act.act == Act::Calm).then(|| story::wander(tick.0 as f64)),
             caught: notebook.0.len(),
         };
         let mut turn = Turn {

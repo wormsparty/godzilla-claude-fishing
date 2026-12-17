@@ -280,40 +280,6 @@ impl Shape {
     }
 }
 
-/// Sphere whose strokes follow the parallels.
-pub fn sphere(radius: f32) -> Mesh {
-    const RINGS: u32 = 12;
-    const SEGMENTS: u32 = 20;
-    let mut shape = Shape::default();
-    for ring in 0..=RINGS {
-        let latitude = PI * (ring as f32 / RINGS as f32 - 0.5);
-        for segment in 0..=SEGMENTS {
-            let longitude = TAU * segment as f32 / SEGMENTS as f32;
-            let normal = Vec3::new(
-                latitude.cos() * longitude.sin(),
-                latitude.sin(),
-                latitude.cos() * longitude.cos(),
-            );
-            shape.positions.push(normal * radius);
-            shape.normals.push(normal);
-            shape.flow.push(Vec2::new(longitude, latitude) * radius);
-        }
-    }
-    let stride = SEGMENTS + 1;
-    for ring in 0..RINGS {
-        for segment in 0..SEGMENTS {
-            let a = ring * stride + segment;
-            shape
-                .indices
-                .extend([a, a + 1, a + stride, a + 1, a + stride + 1, a + stride]);
-        }
-    }
-    // Tilted axis: parallels read as curves, not as horizontal lines.
-    shape
-        .mesh()
-        .rotated_by(Quat::from_euler(EulerRot::XYZ, 0.5, 0.0, 0.55))
-}
-
 /// Office building standing on y = 0, centred. Returns its walls and its window panes.
 pub fn office(size: Vec3, columns: UVec2, floors: u32) -> (Mesh, Mesh) {
     const RECESS: f32 = 0.35;

@@ -185,33 +185,16 @@ pub fn page() -> Stereo {
     Stereo::mono(out).level(0.3)
 }
 
+/// Rubber soles, felt more than heard: no pitch, no click.
 pub fn step(wood: bool, seed: u32) -> Stereo {
     let mut random = Random::new(50 + seed);
     let mut out = silence(0.3);
-    if wood {
-        let pitch = random.range(130.0, 165.0);
-        add(
-            &mut out,
-            0.0,
-            &shape(sweep(0.16, |_| pitch), strike(0.003, 0.035)),
-            0.8,
-        );
-        add(
-            &mut out,
-            0.0,
-            &shape(band(&random.noise(0.08), 700.0, 2.0), strike(0.002, 0.015)),
-            0.9,
-        );
-    } else {
-        let grit = shape(band(&random.noise(0.2), 1500.0, 0.7), bump(0.03, 0.16));
-        add(&mut out, 0.0, &grit, 0.5);
-        add(
-            &mut out,
-            0.0,
-            &shape(low(&random.noise(0.1), 300.0), strike(0.004, 0.03)),
-            1.0,
-        );
-    }
+    let weight = low(&random.noise(0.2), if wood { 210.0 } else { 150.0 });
+    let weight = shape(weight, bump(random.range(0.018, 0.026), 0.15));
+    add(&mut out, 0.0, &weight, 1.0);
+    let sole = low(&random.noise(0.25), if wood { 600.0 } else { 900.0 });
+    let sole = shape(high(&sole, 250.0), bump(random.range(0.04, 0.06), 0.2));
+    add(&mut out, 0.01, &sole, if wood { 0.12 } else { 0.25 });
     Stereo::mono(out).level(0.4)
 }
 
@@ -322,4 +305,28 @@ pub fn glow() -> Stereo {
         out.add(0.0, &voice, 0.4, pan);
     }
     out.looped(LENGTH).level(0.4)
+}
+
+/// Many wings leaving at once, then far away.
+pub fn flock() -> Stereo {
+    let mut random = Random::new(67);
+    let mut out = Stereo::default();
+    for _ in 0..26 {
+        let start = random.range(0.0, 2.2);
+        let rate = random.range(5.0, 8.5);
+        let beats = random.range(9.0, 24.0) as u32;
+        let pan = random.range(-0.9, 0.9);
+        let pitch = random.range(500.0, 1300.0);
+        for beat in 0..beats {
+            let puff = band(&random.noise(0.09), pitch, 0.8);
+            let away = 1.0 - beat as f32 / beats as f32;
+            out.add(
+                start + beat as f32 / rate,
+                &shape(puff, strike(0.018, 0.025)),
+                0.5 * away,
+                pan,
+            );
+        }
+    }
+    out.room(40.0, 2.0, 0.25).level(0.7)
 }

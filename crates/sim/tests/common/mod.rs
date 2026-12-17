@@ -5,8 +5,15 @@ use sim::{
     Act, Bay, Buttons, Lure, PlayerCommand, Rod, Sim, SimConfig, SimSetup, Snapshot, TICK_SECONDS,
 };
 
-/// A game with the shipped configuration.
+/// The shipped configuration, in a calm that never ends.
 pub fn setup(players: u8) -> SimSetup {
+    let mut setup = shipped(players);
+    setup.config.story.calm = (1e7, 1e7);
+    setup
+}
+
+/// A game with the shipped configuration.
+pub fn shipped(players: u8) -> SimSetup {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/config/sim.ron");
     let config: SimConfig = ron::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     SimSetup {
@@ -71,6 +78,7 @@ impl Fisher {
             players,
             shoals,
             tick,
+            act,
             ..
         } = sim.snapshot();
         let state = &players[0];
@@ -78,9 +86,14 @@ impl Fisher {
             let from = flat(state.position);
             let target = shoals
                 .iter()
+                .filter(|shoal| !shoal.fleeing)
                 .map(|shoal| shoal.at - from)
                 .filter(|d| (6.0..34.0).contains(&d.length()))
                 .min_by(|a, b| a.length().total_cmp(&b.length()));
+            if act.act != Act::Calm {
+                self.heading = Bay::new().comforts.yaw;
+                self.power = 0.6;
+            }
             if let Some(d) = target {
                 self.heading = f32::atan2(-d.x, -d.y);
                 self.power = ((d.length() - 8.5) / 24.0).clamp(0.02, 0.98);
@@ -104,8 +117,12 @@ impl Fisher {
                 self.since_bite += TICK_SECONDS;
                 self.since_bite > self.reaction
             }
-            // Nothing here: pulls the line in, to try elsewhere.
-            Rod::Waiting { at, .. } => shoals.iter().all(|shoal| shoal.interest(at) == 0.0),
+            // Nothing here: pulls the line in, to try elsewhere. Later, there is only to wait.
+            Rod::Waiting { at, .. } => {
+                act.act == Act::Calm && shoals.iter().all(|shoal| shoal.interest(at) == 0.0)
+            }
+            // Whatever one does.
+            Rod::Snagged { .. } => true,
             Rod::Fighting(fight) => {
                 let d = fight.at - flat(state.position);
                 let bearing = f32::atan2(-d.x, -d.y);

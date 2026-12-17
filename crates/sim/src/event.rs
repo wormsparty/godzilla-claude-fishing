@@ -39,6 +39,19 @@ pub enum SimEvent {
         /// In centimetres.
         length: f32,
     },
+    /// What pulled on the line took it.
+    LineTaken(PlayerId),
+    /// Everything falls silent.
+    Hushed,
+    /// The creature comes out of the sea.
+    Rose(Vec3),
+    /// First beat of the music of danger.
+    Unleashed,
+    /// The creature throws a lance of light from one of its horns, 0 to 5.
+    Lanced {
+        horn: u8,
+        towards: Vec3,
+    },
     /// A hand (0, 1) or a foot (2, 3) of the creature hits the ground.
     FootFell {
         foot: u8,
